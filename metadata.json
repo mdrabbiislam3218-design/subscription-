@@ -1,0 +1,6 @@
+{
+  "name": "SubStore BD - Digital Products & Subscriptions Marketplace",
+  "description": "Bangladesh's trusted platform for instant digital software licenses, AI subscriptions, VPNs, and premium accounts with bKash and Nagad payment support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
