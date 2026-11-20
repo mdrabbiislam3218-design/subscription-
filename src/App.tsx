@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { CATEGORIES, PRODUCTS, REVIEWS } from './data';
 import { Product, CartItem, Order } from './types';
+import { auth, googleProvider, signInWithPopup, signOut, db, doc, getDoc, setDoc, collection, getDocs, addDoc, query, where } from './firebase';
+import { onAuthStateChanged } from 'firebase/auth';
 import { LandingPage } from './components/LandingPage';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
@@ -12,32 +14,73 @@ import { ResellerPortal } from './components/ResellerPortal';
 import { BlogSection } from './components/BlogSection';
 import { AccountPortal } from './components/AccountPortal';
 import { WhatsAppModal } from './components/WhatsAppModal';
-import { ShieldCheck, Star, Headphones, Award, Zap, ArrowLeft } from 'lucide-react';
+import { ShieldCheck, Star, Headphones, Award, Zap, ArrowLeft, LogIn } from 'lucide-react';
 
 export default function App() {
+  const [user, setUser] = useState<any>(null);
+  const [userProfile, setUserProfile] = useState<{ balance: number; displayName: string; phoneNumber: string; email: string } | null>(null);
   const [showLanding, setShowLanding] = useState<boolean>(true);
   const [currentTab, setCurrentTab] = useState<string>('shop');
   const [selectedCategory, setSelectedCategory] = useState<string>('All Products');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
-  const [orders, setOrders] = useState<Order[]>([
-    {
-      id: 'ORD-892104',
-      date: 'Nov 18, 2026, 04:22 PM',
-      items: [{ product: PRODUCTS[0], quantity: 1 }],
-      totalAmount: 350,
-      paymentMethod: 'bKash',
-      status: 'Completed',
-      customerName: 'Naimul Islam Rabbi',
-      customerPhone: '01712345678',
-      customerEmail: 'rabbi@gmail.com',
-      licenseKeys: [{ productName: PRODUCTS[0].name, key: 'WINKEY-8X92-K9L1-M3P4' }]
-    }
-  ]);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [cartOpen, setCartOpen] = useState<boolean>(false);
   const [whatsappOpen, setWhatsappOpen] = useState<boolean>(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [darkMode, setDarkMode] = useState<boolean>(false);
+
+  // Firebase Auth State Listener & Firestore User & Orders Sync
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      if (firebaseUser) {
+        // Fetch or initialize user profile & balance in Firestore
+        const userRef = doc(db, 'users', firebaseUser.uid);
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists()) {
+          const data = userSnap.data();
+          setUserProfile({
+            balance: data.balance ?? 5000,
+            displayName: data.displayName || firebaseUser.displayName || '',
+            phoneNumber: data.phoneNumber || '',
+            email: data.email || firebaseUser.email || ''
+          });
+        } else {
+          // Initialize new user with ৳5,000 real starting balance
+          const initialProfile = {
+            uid: firebaseUser.uid,
+            email: firebaseUser.email || '',
+            displayName: firebaseUser.displayName || 'SubStore Customer',
+            phoneNumber: '01712345678',
+            balance: 5000,
+            createdAt: new Date().toISOString()
+          };
+          await setDoc(userRef, initialProfile);
+          setUserProfile(initialProfile);
+        }
+
+        // Fetch user orders from Firestore
+        try {
+          const ordersQuery = query(collection(db, 'orders'), where('userId', '==', firebaseUser.uid));
+          const querySnapshot = await getDocs(ordersQuery);
+          const userOrders: Order[] = [];
+          querySnapshot.forEach((docSnap) => {
+            userOrders.push(docSnap.data() as Order);
+          });
+          if (userOrders.length > 0) {
+            setOrders(userOrders);
+          }
+        } catch (e) {
+          console.error("Error fetching orders:", e);
+        }
+      } else {
+        setUserProfile(null);
+        setOrders([]);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
   useEffect(() => {
     if (darkMode) {
@@ -46,6 +89,26 @@ export default function App() {
       document.documentElement.classList.remove('dark');
     }
   }, [darkMode]);
+
+  const handleGoogleLogin = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      setShowLanding(false);
+    } catch (error) {
+      console.error("Google Sign-In Error:", error);
+      alert("Google Sign-In failed or was cancelled.");
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      setUser(null);
+      setUserProfile(null);
+    } catch (error) {
+      console.error("Sign Out Error:", error);
+    }
+  };
 
   const handleAddToCart = (product: Product, quantity = 1) => {
     setCartItems(prev => {
@@ -95,7 +158,28 @@ export default function App() {
     setCartItems(prev => prev.filter(item => item.product.id !== productId));
   };
 
-  const handleCheckoutComplete = (newOrder: Order) => {
+  const handleCheckoutComplete = async (newOrder: Order) => {
+    // Save order to Firestore if user is logged in
+    if (user) {
+      try {
+        await setDoc(doc(db, 'orders', newOrder.id), {
+          ...newOrder,
+          userId: user.uid
+        });
+
+        // Deduct from real user balance in Firestore
+        if (userProfile) {
+          const newBalance = Math.max(0, userProfile.balance - newOrder.totalAmount);
+          await setDoc(doc(db, 'users', user.uid), {
+            ...userProfile,
+            balance: newBalance
+          }, { merge: true });
+          setUserProfile({ ...userProfile, balance: newBalance });
+        }
+      } catch (err) {
+        console.error("Error saving order to Firestore:", err);
+      }
+    }
     setOrders(prev => [newOrder, ...prev]);
     setCartItems([]);
   };
@@ -110,10 +194,31 @@ export default function App() {
 
   if (showLanding) {
     return (
-      <LandingPage
-        onEnterStore={() => setShowLanding(false)}
-        onOpenWhatsApp={() => setWhatsappOpen(true)}
-      />
+      <div className="relative">
+        {/* Top Google Sign-In Floating Bar */}
+        <div className="absolute top-4 right-4 z-50 flex items-center gap-3">
+          {user ? (
+            <div className="flex items-center gap-2 bg-slate-900/80 border border-slate-700 px-4 py-2 rounded-xl text-xs font-semibold backdrop-blur-md">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>{user.displayName || user.email} (৳{userProfile?.balance?.toLocaleString() || 5000})</span>
+              <button onClick={handleLogout} className="text-red-400 hover:underline ml-2">Sign Out</button>
+            </div>
+          ) : (
+            <button
+              onClick={handleGoogleLogin}
+              className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-lg flex items-center gap-2 transition-transform hover:scale-105"
+            >
+              <LogIn className="w-4 h-4" />
+              <span>Sign In with Google</span>
+            </button>
+          )}
+        </div>
+
+        <LandingPage
+          onEnterStore={() => setShowLanding(false)}
+          onOpenWhatsApp={() => setWhatsappOpen(true)}
+        />
+      </div>
     );
   }
 
@@ -133,7 +238,7 @@ export default function App() {
         onOpenWhatsApp={() => setWhatsappOpen(true)}
       />
 
-      {/* Back to Landing Page Bar */}
+      {/* Back to Landing Page & Real Firebase User Bar */}
       <div className="bg-slate-900 text-slate-300 text-xs py-2 px-4 flex items-center justify-between">
         <button
           onClick={() => setShowLanding(true)}
@@ -142,7 +247,26 @@ export default function App() {
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Back to Landing Overview</span>
         </button>
-        <span className="text-emerald-400 font-medium">✨ SubStore BD Storefront Active</span>
+
+        <div className="flex items-center gap-4">
+          {user ? (
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <span className="text-emerald-400 font-mono">👤 {user.displayName || user.email}</span>
+              <span className="bg-blue-600 text-white px-2.5 py-0.5 rounded-full font-bold">
+                Wallet: ৳{userProfile?.balance?.toLocaleString() || 5000}
+              </span>
+              <button onClick={handleLogout} className="text-red-400 hover:underline ml-2">Sign Out</button>
+            </div>
+          ) : (
+            <button
+              onClick={handleGoogleLogin}
+              className="bg-blue-600 text-white px-3 py-1 rounded-lg font-semibold flex items-center gap-1.5 shadow"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Sign In with Google</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Content Router */}
@@ -302,7 +426,14 @@ export default function App() {
         )}
 
         {currentTab === 'account' && (
-          <AccountPortal orders={orders} onShopMore={() => setCurrentTab('shop')} onLogout={() => setShowLanding(true)} />
+          <AccountPortal
+            user={user}
+            userProfile={userProfile}
+            orders={orders}
+            onShopMore={() => setCurrentTab('shop')}
+            onLogin={handleGoogleLogin}
+            onLogout={handleLogout}
+          />
         )}
       </main>
 

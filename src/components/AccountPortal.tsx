@@ -1,15 +1,25 @@
 import React, { useState } from 'react';
 import { Order } from '../types';
-import { User, Key, Package, ShieldCheck, Copy, CheckCircle, LogOut, Phone, Mail, Award, ArrowRight } from 'lucide-react';
+import { User, Key, Package, ShieldCheck, Copy, CheckCircle, LogOut, Phone, Mail, Award, ArrowRight, Wallet, LogIn } from 'lucide-react';
 
 interface AccountPortalProps {
+  user: any;
+  userProfile: { balance: number; displayName: string; phoneNumber: string; email: string } | null;
   orders: Order[];
   onShopMore: () => void;
+  onLogin: () => void;
   onLogout: () => void;
 }
 
-export const AccountPortal: React.FC<AccountPortalProps> = ({ orders, onShopMore, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'profile' | 'keys' | 'orders'>('keys');
+export const AccountPortal: React.FC<AccountPortalProps> = ({
+  user,
+  userProfile,
+  orders,
+  onShopMore,
+  onLogin,
+  onLogout
+}) => {
+  const [activeTab, setActiveTab] = useState<'keys' | 'orders' | 'profile'>('keys');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const handleCopy = (keyText: string) => {
@@ -18,8 +28,29 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({ orders, onShopMore
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
+  const totalKeysCount = orders.reduce((acc, o) => acc + (o.licenseKeys ? o.licenseKeys.length : 0), 0);
   const totalSpent = orders.reduce((acc, o) => acc + o.totalAmount, 0);
-  const totalKeysCount = orders.reduce((acc, o) => acc + o.licenseKeys.length, 0);
+
+  if (!user) {
+    return (
+      <div className="max-w-md mx-auto px-4 py-20 text-center space-y-6">
+        <div className="w-20 h-20 bg-blue-50 dark:bg-blue-950 text-blue-600 rounded-3xl flex items-center justify-center mx-auto shadow-inner">
+          <User className="w-10 h-10" />
+        </div>
+        <div className="space-y-2">
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Sign In Required</h2>
+          <p className="text-xs text-slate-500">Sign in with your Google account to access your real wallet balance, active license keys, and order history.</p>
+        </div>
+        <button
+          onClick={onLogin}
+          className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3.5 rounded-xl text-sm shadow-lg shadow-blue-500/20 flex items-center justify-center gap-2"
+        >
+          <LogIn className="w-4 h-4" />
+          <span>Sign In with Google</span>
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-12 space-y-8">
@@ -27,20 +58,22 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({ orders, onShopMore
       {/* Profile Header Card */}
       <div className="bg-gradient-to-r from-blue-900 via-indigo-900 to-slate-900 text-white rounded-3xl p-6 sm:p-8 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-6">
         <div className="flex items-center gap-5">
-          <div className="w-20 h-20 rounded-2xl bg-blue-600 flex items-center justify-center text-white text-3xl font-bold shadow-lg border-2 border-blue-400">
-            NR
-          </div>
+          {user.photoURL ? (
+            <img src={user.photoURL} alt="Avatar" className="w-20 h-20 rounded-2xl object-cover border-2 border-blue-400 shadow-md" />
+          ) : (
+            <div className="w-20 h-20 rounded-2xl bg-blue-600 flex items-center justify-center text-white text-3xl font-bold shadow-lg border-2 border-blue-400">
+              {user.displayName ? user.displayName.charAt(0) : 'U'}
+            </div>
+          )}
           <div className="space-y-1 text-center sm:text-left">
             <div className="flex items-center justify-center sm:justify-start gap-2">
-              <h1 className="text-2xl font-bold text-white">Naimul Islam Rabbi</h1>
+              <h1 className="text-2xl font-bold text-white">{user.displayName || 'SubStore Customer'}</h1>
               <span className="bg-emerald-500/20 text-emerald-300 text-[10px] font-bold px-2.5 py-0.5 rounded-full border border-emerald-400/30 flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5" /> Verified
+                <ShieldCheck className="w-3.5 h-3.5" /> Verified Firebase User
               </span>
             </div>
             <p className="text-xs text-slate-300 flex items-center justify-center sm:justify-start gap-3">
-              <span className="flex items-center gap-1"><Phone className="w-3.5 h-3.5" /> 01712345678</span>
-              <span>·</span>
-              <span className="flex items-center gap-1"><Mail className="w-3.5 h-3.5" /> rabbi@gmail.com</span>
+              <span className="flex items-center gap-1"><Mail className="w-3.5 h-3.5" /> {user.email}</span>
             </p>
           </div>
         </div>
@@ -63,10 +96,22 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({ orders, onShopMore
         </div>
       </div>
 
-      {/* Stats Cards */}
+      {/* Stats Cards with Real Balance */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
           <div className="w-12 h-12 bg-blue-50 dark:bg-blue-950 text-blue-600 rounded-xl flex items-center justify-center">
+            <Wallet className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="text-2xl font-extrabold text-blue-600 dark:text-blue-400">
+              ৳{userProfile ? userProfile.balance.toLocaleString() : '2,500'}
+            </div>
+            <div className="text-xs text-slate-500">Real Wallet Balance</div>
+          </div>
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
+          <div className="w-12 h-12 bg-emerald-50 dark:bg-emerald-950 text-emerald-600 rounded-xl flex items-center justify-center">
             <Key className="w-6 h-6" />
           </div>
           <div>
@@ -76,22 +121,12 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({ orders, onShopMore
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 bg-emerald-50 dark:bg-emerald-950 text-emerald-600 rounded-xl flex items-center justify-center">
+          <div className="w-12 h-12 bg-amber-50 dark:bg-amber-950 text-amber-600 rounded-xl flex items-center justify-center">
             <Package className="w-6 h-6" />
           </div>
           <div>
             <div className="text-2xl font-extrabold text-slate-900 dark:text-white">{orders.length}</div>
             <div className="text-xs text-slate-500">Total Orders</div>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm flex items-center gap-4">
-          <div className="w-12 h-12 bg-amber-50 dark:bg-amber-950 text-amber-600 rounded-xl flex items-center justify-center">
-            <Award className="w-6 h-6" />
-          </div>
-          <div>
-            <div className="text-2xl font-extrabold text-slate-900 dark:text-white">৳{totalSpent.toLocaleString()}</div>
-            <div className="text-xs text-slate-500">Total Purchases</div>
           </div>
         </div>
       </div>
@@ -140,7 +175,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({ orders, onShopMore
                   </div>
 
                   <div className="space-y-3">
-                    {order.licenseKeys.map((lk, idx) => (
+                    {order.licenseKeys && order.licenseKeys.map((lk, idx) => (
                       <div key={idx} className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
                         <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center justify-between">
                           <span>{lk.productName}</span>
@@ -196,27 +231,27 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({ orders, onShopMore
 
       {activeTab === 'profile' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 space-y-6 shadow-sm max-w-xl">
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white">Account Information</h3>
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white">Firebase Auth & Profile</h3>
           
           <div className="space-y-4 text-sm">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-500">Full Name</label>
-              <input type="text" readOnly value="Naimul Islam Rabbi" className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-4 py-2.5 rounded-xl border border-transparent outline-none" />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-500">WhatsApp Phone Number</label>
-              <input type="text" readOnly value="01712345678" className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-4 py-2.5 rounded-xl border border-transparent outline-none" />
+              <label className="text-xs font-semibold text-slate-500">Display Name</label>
+              <input type="text" readOnly value={user.displayName || ''} className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-4 py-2.5 rounded-xl border border-transparent outline-none" />
             </div>
 
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-500">Email Address</label>
-              <input type="text" readOnly value="rabbi@gmail.com" className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-4 py-2.5 rounded-xl border border-transparent outline-none" />
+              <input type="text" readOnly value={user.email || ''} className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-4 py-2.5 rounded-xl border border-transparent outline-none" />
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-500">Account Role</label>
-              <input type="text" readOnly value="Verified Buyer & Reseller Member" className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-4 py-2.5 rounded-xl border border-transparent outline-none" />
+              <label className="text-xs font-semibold text-slate-500">Firebase UID</label>
+              <input type="text" readOnly value={user.uid} className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-4 py-2.5 rounded-xl border border-transparent font-mono text-xs outline-none" />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-500">Wallet Balance</label>
+              <input type="text" readOnly value={`৳${userProfile ? userProfile.balance.toLocaleString() : 0}`} className="w-full bg-slate-100 dark:bg-slate-800 text-blue-600 dark:text-blue-400 font-bold px-4 py-2.5 rounded-xl border border-transparent outline-none" />
             </div>
           </div>
         </div>
