@@ -10,6 +10,7 @@ import { CartDrawer } from './components/CartDrawer';
 import { OrdersPortal } from './components/OrdersPortal';
 import { ResellerPortal } from './components/ResellerPortal';
 import { BlogSection } from './components/BlogSection';
+import { AccountPortal } from './components/AccountPortal';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { ShieldCheck, Star, Headphones, Award, Zap, ArrowLeft } from 'lucide-react';
 
@@ -298,6 +299,10 @@ export default function App() {
 
         {currentTab === 'orders' && (
           <OrdersPortal orders={orders} onShopMore={() => setCurrentTab('shop')} />
+        )}
+
+        {currentTab === 'account' && (
+          <AccountPortal orders={orders} onShopMore={() => setCurrentTab('shop')} onLogout={() => setShowLanding(true)} />
         )}
       </main>
 

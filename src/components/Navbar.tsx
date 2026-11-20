@@ -257,8 +257,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         </button>
 
         <button
-          onClick={() => onSelectTab('orders')}
-          className={`flex flex-col items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400`}
+          onClick={() => onSelectTab('account')}
+          className={`flex flex-col items-center gap-1 text-[11px] font-medium ${currentTab === 'account' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}
         >
           <div className="p-1">
             <User className="w-5 h-5" />
