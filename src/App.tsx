@@ -273,12 +273,7 @@ export default function App() {
       <main className="flex-1 pb-20 md:pb-12">
         {currentTab === 'shop' && (
           <>
-            <Hero onExploreClick={() => {
-              const el = document.getElementById('product-catalog');
-              el?.scrollIntoView({ behavior: 'smooth' });
-            }} />
-
-            <div id="product-catalog" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10">
+            <div id="product-catalog" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 pt-6">
               
               {/* Category Filter Pills */}
               <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
