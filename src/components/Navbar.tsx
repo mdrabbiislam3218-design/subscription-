@@ -12,6 +12,7 @@ interface NavbarProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onOpenWhatsApp: () => void;
+  isAdmin: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -23,7 +24,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSearchChange,
   darkMode,
   onToggleDarkMode,
-  onOpenWhatsApp
+  onOpenWhatsApp,
+  isAdmin
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const totalCartCount = cartItems.reduce((acc, item) => acc + item.quantity, 0);
@@ -74,7 +76,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
           </div>
 
-          {/* Zone 2: 4-5 Navigation Links */}
+          {/* Zone 2: Navigation Links */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
             <button
               onClick={() => onSelectTab('shop')}
@@ -109,6 +111,15 @@ export const Navbar: React.FC<NavbarProps> = ({
               <Key className="w-3.5 h-3.5" />
               My Keys & Orders
             </button>
+            {isAdmin && (
+              <button
+                onClick={() => onSelectTab('admin')}
+                className={`hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 bg-blue-50 dark:bg-blue-950/50 text-blue-600 px-3 py-1.5 rounded-lg border border-blue-200 dark:border-blue-900 ${currentTab === 'admin' ? 'font-bold' : ''}`}
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Admin Panel
+              </button>
+            )}
           </nav>
 
           {/* Zone 3: Actions & Cart & Theme Toggle */}
@@ -198,8 +209,17 @@ export const Navbar: React.FC<NavbarProps> = ({
               className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2 ${currentTab === 'orders' ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600' : 'text-slate-700 dark:text-slate-300'}`}
             >
               <Key className="w-4 h-4" />
-              My License Keys & Orders
+              My Keys & Orders
             </button>
+            {isAdmin && (
+              <button
+                onClick={() => { onSelectTab('admin'); setMobileMenuOpen(false); }}
+                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2 bg-blue-600 text-white`}
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Admin Panel (Control Panel)
+              </button>
+            )}
             <button
               onClick={() => { onOpenWhatsApp(); setMobileMenuOpen(false); }}
               className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2 bg-emerald-600 text-white"
@@ -211,7 +231,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         )}
       </header>
 
-      {/* Mobile Bottom Navigation Bar (Inspired by HelloDigitalSoft / SubscriptionBD screenshots) */}
+      {/* Mobile Bottom Navigation Bar */}
       <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-2 py-2 flex items-center justify-around shadow-lg">
         <button
           onClick={() => onSelectTab('shop')}
@@ -256,15 +276,27 @@ export const Navbar: React.FC<NavbarProps> = ({
           <span>Orders</span>
         </button>
 
-        <button
-          onClick={() => onSelectTab('account')}
-          className={`flex flex-col items-center gap-1 text-[11px] font-medium ${currentTab === 'account' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}
-        >
-          <div className="p-1">
-            <User className="w-5 h-5" />
-          </div>
-          <span>Account</span>
-        </button>
+        {isAdmin ? (
+          <button
+            onClick={() => onSelectTab('admin')}
+            className={`flex flex-col items-center gap-1 text-[11px] font-medium ${currentTab === 'admin' ? 'text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 dark:text-slate-400'}`}
+          >
+            <div className="p-1 bg-blue-100 dark:bg-blue-950 text-blue-600 rounded-lg">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <span>Admin</span>
+          </button>
+        ) : (
+          <button
+            onClick={() => onSelectTab('account')}
+            className={`flex flex-col items-center gap-1 text-[11px] font-medium ${currentTab === 'account' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}
+          >
+            <div className="p-1">
+              <User className="w-5 h-5" />
+            </div>
+            <span>Account</span>
+          </button>
+        )}
       </div>
     </>
   );

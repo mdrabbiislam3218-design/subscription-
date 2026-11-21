@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { CATEGORIES, PRODUCTS, REVIEWS } from './data';
 import { Product, CartItem, Order } from './types';
-import { auth, googleProvider, signInWithPopup, signOut, db, doc, getDoc, setDoc, collection, getDocs, addDoc, query, where } from './firebase';
+import { auth, googleProvider, signInWithPopup, signOut, db, doc, getDoc, setDoc, collection, getDocs, addDoc, query, where, onSnapshot } from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
-import { LandingPage } from './components/LandingPage';
 import { Navbar } from './components/Navbar';
 import { Hero } from './components/Hero';
 import { ProductCard } from './components/ProductCard';
@@ -13,18 +12,19 @@ import { OrdersPortal } from './components/OrdersPortal';
 import { ResellerPortal } from './components/ResellerPortal';
 import { BlogSection } from './components/BlogSection';
 import { AccountPortal } from './components/AccountPortal';
+import { AdminPanel } from './components/AdminPanel';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { ShieldCheck, Star, Headphones, Award, Zap, ArrowLeft, LogIn } from 'lucide-react';
 
 export default function App() {
   const [user, setUser] = useState<any>(null);
   const [userProfile, setUserProfile] = useState<{ balance: number; displayName: string; phoneNumber: string; email: string } | null>(null);
-  const [showLanding, setShowLanding] = useState<boolean>(true);
   const [currentTab, setCurrentTab] = useState<string>('shop');
   const [selectedCategory, setSelectedCategory] = useState<string>('All Products');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [productsList, setProductsList] = useState<Product[]>(PRODUCTS);
   const [cartOpen, setCartOpen] = useState<boolean>(false);
   const [whatsappOpen, setWhatsappOpen] = useState<boolean>(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -60,20 +60,19 @@ export default function App() {
           setUserProfile(initialProfile);
         }
 
-        // Fetch user orders from Firestore
-        try {
-          const ordersQuery = query(collection(db, 'orders'), where('userId', '==', firebaseUser.uid));
-          const querySnapshot = await getDocs(ordersQuery);
+        // Real-time listener for user orders
+        const ordersQuery = query(collection(db, 'orders'), where('userId', '==', firebaseUser.uid));
+        const unsubscribeOrders = onSnapshot(ordersQuery, (snapshot) => {
           const userOrders: Order[] = [];
-          querySnapshot.forEach((docSnap) => {
+          snapshot.forEach((docSnap) => {
             userOrders.push(docSnap.data() as Order);
           });
-          if (userOrders.length > 0) {
-            setOrders(userOrders);
-          }
-        } catch (e) {
-          console.error("Error fetching orders:", e);
-        }
+          setOrders(userOrders);
+        }, (error) => {
+          console.error("Error listening to orders:", error);
+        });
+
+        return () => unsubscribeOrders();
       } else {
         setUserProfile(null);
         setOrders([]);
@@ -93,7 +92,6 @@ export default function App() {
   const handleGoogleLogin = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
-      setShowLanding(false);
     } catch (error) {
       console.error("Google Sign-In Error:", error);
       alert("Google Sign-In failed or was cancelled.");
@@ -184,7 +182,30 @@ export default function App() {
     setCartItems([]);
   };
 
-  const filteredProducts = PRODUCTS.filter(prod => {
+  const isAdmin = user && user.email === 'pannalsallr@gmail.com';
+
+  const handleUpdateOrderStatus = async (orderId: string, newStatus: 'Pending' | 'Processing' | 'Completed') => {
+    try {
+      await setDoc(doc(db, 'orders', orderId), { status: newStatus }, { merge: true });
+      setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o));
+    } catch (e) {
+      console.error("Error updating order status:", e);
+    }
+  };
+
+  const handleAddProduct = (newProduct: Product) => {
+    setProductsList(prev => [newProduct, ...prev]);
+  };
+
+  const handleEditProduct = (updatedProduct: Product) => {
+    setProductsList(prev => prev.map(p => p.id === updatedProduct.id ? updatedProduct : p));
+  };
+
+  const handleDeleteProduct = (productId: string) => {
+    setProductsList(prev => prev.filter(p => p.id !== productId));
+  };
+
+  const filteredProducts = productsList.filter(prod => {
     const matchesCategory = selectedCategory === 'All Products' || prod.category === selectedCategory;
     const matchesSearch = prod.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
                           prod.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -192,35 +213,7 @@ export default function App() {
     return matchesCategory && matchesSearch;
   });
 
-  if (showLanding) {
-    return (
-      <div className="relative">
-        {/* Top Google Sign-In Floating Bar */}
-        <div className="absolute top-4 right-4 z-50 flex items-center gap-3">
-          {user ? (
-            <div className="flex items-center gap-2 bg-slate-900/80 border border-slate-700 px-4 py-2 rounded-xl text-xs font-semibold backdrop-blur-md">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{user.displayName || user.email} (৳{userProfile?.balance?.toLocaleString() || 5000})</span>
-              <button onClick={handleLogout} className="text-red-400 hover:underline ml-2">Sign Out</button>
-            </div>
-          ) : (
-            <button
-              onClick={handleGoogleLogin}
-              className="bg-blue-600 hover:bg-blue-500 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-lg flex items-center gap-2 transition-transform hover:scale-105"
-            >
-              <LogIn className="w-4 h-4" />
-              <span>Sign In with Google</span>
-            </button>
-          )}
-        </div>
 
-        <LandingPage
-          onEnterStore={() => setShowLanding(false)}
-          onOpenWhatsApp={() => setWhatsappOpen(true)}
-        />
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors">
@@ -236,17 +229,15 @@ export default function App() {
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode(!darkMode)}
         onOpenWhatsApp={() => setWhatsappOpen(true)}
+        isAdmin={isAdmin}
       />
 
-      {/* Back to Landing Page & Real Firebase User Bar */}
+      {/* Real Firebase User Status Bar */}
       <div className="bg-slate-900 text-slate-300 text-xs py-2 px-4 flex items-center justify-between">
-        <button
-          onClick={() => setShowLanding(true)}
-          className="flex items-center gap-1.5 hover:text-white transition-colors font-medium"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Landing Overview</span>
-        </button>
+        <div className="flex items-center gap-2 font-medium text-slate-300">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span>SubStore BD Storefront Online (Instant Delivery)</span>
+        </div>
 
         <div className="flex items-center gap-4">
           {user ? (
@@ -260,7 +251,7 @@ export default function App() {
           ) : (
             <button
               onClick={handleGoogleLogin}
-              className="bg-blue-600 text-white px-3 py-1 rounded-lg font-semibold flex items-center gap-1.5 shadow"
+              className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded-lg font-semibold flex items-center gap-1.5 shadow transition-transform hover:scale-105"
             >
               <LogIn className="w-3.5 h-3.5" />
               <span>Sign In with Google</span>
@@ -428,6 +419,18 @@ export default function App() {
             onShopMore={() => setCurrentTab('shop')}
             onLogin={handleGoogleLogin}
             onLogout={handleLogout}
+          />
+        )}
+
+        {currentTab === 'admin' && (
+          <AdminPanel
+            user={user}
+            orders={orders}
+            products={productsList}
+            onUpdateOrderStatus={handleUpdateOrderStatus}
+            onAddProduct={handleAddProduct}
+            onEditProduct={handleEditProduct}
+            onDeleteProduct={handleDeleteProduct}
           />
         )}
       </main>
