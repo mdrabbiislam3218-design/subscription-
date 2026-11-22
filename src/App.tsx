@@ -60,6 +60,9 @@ export default function App() {
   const [darkMode, setDarkMode] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [firestoreWarning, setFirestoreWarning] = useState<string | null>(null);
+  const [usersList, setUsersList] = useState<
+    { uid: string; email: string; displayName: string; phoneNumber: string; balance: number; createdAt: string }[]
+  >([]);
 
   const isAdmin = Boolean(user && isAdminEmail(user.email));
 
@@ -74,7 +77,7 @@ export default function App() {
           if (userSnap.exists()) {
             const data = userSnap.data();
             setUserProfile({
-              balance: data.balance ?? 5000,
+              balance: typeof data.balance === 'number' ? data.balance : 0,
               displayName: data.displayName || firebaseUser.displayName || '',
               phoneNumber: data.phoneNumber || '',
               email: data.email || firebaseUser.email || ''
@@ -83,9 +86,9 @@ export default function App() {
             const initialProfile = {
               uid: firebaseUser.uid,
               email: firebaseUser.email || '',
-              displayName: firebaseUser.displayName || 'SubStore Customer',
-              phoneNumber: '01712345678',
-              balance: 5000,
+              displayName: firebaseUser.displayName || 'Net Zen Bd Customer',
+              phoneNumber: '',
+              balance: 0,
               createdAt: new Date().toISOString()
             };
             await setDoc(userRef, initialProfile);
@@ -97,6 +100,7 @@ export default function App() {
       } else {
         setUserProfile(null);
         setOrders([]);
+        setUsersList([]);
       }
     });
     return () => unsubscribe();
@@ -165,6 +169,80 @@ export default function App() {
     );
 
     return () => unsubscribeOwn();
+  }, [user, isAdmin]);
+
+  // Real-time Users list for Admin (and real-time own profile listener)
+  useEffect(() => {
+    if (!user) return;
+    const ownUserRef = doc(db, 'users', user.uid);
+    const unsubOwnUser = onSnapshot(
+      ownUserRef,
+      (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data();
+          setUserProfile({
+            balance: typeof data.balance === 'number' ? data.balance : 0,
+            displayName: data.displayName || user.displayName || '',
+            phoneNumber: data.phoneNumber || '',
+            email: data.email || user.email || ''
+          });
+        }
+      },
+      (err) => {
+        console.error('Own user profile listener error:', err);
+      }
+    );
+
+    let unsubAllUsers: (() => void) | null = null;
+    if (isAdmin) {
+      unsubAllUsers = onSnapshot(
+        collection(db, 'users'),
+        (snap) => {
+          const list: {
+            uid: string;
+            email: string;
+            displayName: string;
+            phoneNumber: string;
+            balance: number;
+            createdAt: string;
+          }[] = [];
+          snap.forEach((d) => {
+            const data = d.data();
+            list.push({
+              uid: data.uid || d.id,
+              email: data.email || '',
+              displayName: data.displayName || 'Customer',
+              phoneNumber: data.phoneNumber || '',
+              balance: typeof data.balance === 'number' ? data.balance : 0,
+              createdAt: data.createdAt || ''
+            });
+          });
+          setUsersList(list);
+        },
+        () => {
+          // Fallback to current user only if remote rules block listing all users
+          setUsersList((prev) =>
+            prev.length > 0
+              ? prev
+              : [
+                  {
+                    uid: user.uid,
+                    email: user.email || '',
+                    displayName: user.displayName || 'Admin',
+                    phoneNumber: userProfile?.phoneNumber || '',
+                    balance: userProfile?.balance ?? 0,
+                    createdAt: new Date().toISOString()
+                  }
+                ]
+          );
+        }
+      );
+    }
+
+    return () => {
+      unsubOwnUser();
+      if (unsubAllUsers) unsubAllUsers();
+    };
   }, [user, isAdmin]);
 
   // Products real-time sync from Firestore merged with base catalog
@@ -320,6 +398,22 @@ export default function App() {
     }
   };
 
+  const handleUpdateUserBalance = async (targetUid: string, newBalance: number) => {
+    if (!isAdmin) return;
+    const sanitizedBalance = Math.max(0, Math.round(Number(newBalance) || 0));
+    try {
+      await setDoc(doc(db, 'users', targetUid), { balance: sanitizedBalance }, { merge: true });
+      setUsersList((prev) =>
+        prev.map((u) => (u.uid === targetUid ? { ...u, balance: sanitizedBalance } : u))
+      );
+      if (user && targetUid === user.uid && userProfile) {
+        setUserProfile({ ...userProfile, balance: sanitizedBalance });
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
+    }
+  };
+
   const handleAddProduct = async (newProduct: Product) => {
     setProductsList((prev) => [newProduct, ...prev]);
     try {
@@ -376,7 +470,7 @@ export default function App() {
       {/* User Account Status Bar */}
       <div className="bg-slate-900 text-slate-300 text-xs py-2 px-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-medium text-slate-300">
-          <span>SubStore BD · bKash Personal (01307789447) Verified Delivery</span>
+          <span>Net Zen Bd · bKash Personal (01307789447) Verified Delivery</span>
         </div>
 
         <div className="flex items-center gap-3">
@@ -522,7 +616,7 @@ export default function App() {
                 </div>
                 <div>
                   <h4 className="font-bold text-sm text-slate-900 dark:text-white">24/7 Support</h4>
-                  <p className="text-xs text-slate-500">Real engineers ready on WhatsApp</p>
+                  <p className="text-xs text-slate-500">WhatsApp support: 01307789447</p>
                 </div>
               </div>
             </div>
@@ -594,8 +688,10 @@ export default function App() {
             user={user}
             orders={orders}
             products={productsList}
+            usersList={usersList}
             onUpdateOrderStatus={handleUpdateOrderStatus}
             onDeliverOrder={handleDeliverOrder}
+            onUpdateUserBalance={handleUpdateUserBalance}
             onAddProduct={handleAddProduct}
             onEditProduct={handleEditProduct}
             onDeleteProduct={handleDeleteProduct}
@@ -612,7 +708,7 @@ export default function App() {
               <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white">
                 <ShieldCheck className="w-5 h-5" />
               </div>
-              <span>SubStore BD</span>
+              <span>Net Zen Bd</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
               Bangladesh’s trusted platform for genuine digital software licenses, Windows keys, AI subscriptions, and premium accounts.
@@ -721,13 +817,13 @@ export default function App() {
         </div>
 
         <div className="max-w-7xl mx-auto pt-8 border-t border-slate-800 text-center text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div>© 2026 SubStore BD. All rights reserved. Govt Verified Authentic Digital Store.</div>
+          <div>© 2026 Net Zen Bd. All rights reserved. Govt Verified Authentic Digital Store.</div>
           <div className="flex items-center gap-4">
             <button
               onClick={() => setWhatsappOpen(true)}
               className="hover:text-white transition-colors"
             >
-              24/7 WhatsApp Support
+              24/7 WhatsApp Support (01307789447)
             </button>
             <span>·</span>
             <span>Privacy Policy</span>

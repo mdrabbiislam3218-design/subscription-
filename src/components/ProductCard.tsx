@@ -28,7 +28,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         className="cursor-pointer flex flex-col flex-1"
       >
         {/* Product Image Box with Badges */}
-        <div className="relative aspect-[4/3] bg-slate-50 dark:bg-slate-800 overflow-hidden">
+        <div className="relative aspect-square bg-slate-50 dark:bg-slate-800 overflow-hidden">
           <img
             src={product.image}
             alt={product.name}

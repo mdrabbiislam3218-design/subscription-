@@ -65,7 +65,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreClick }) => {
           <div className="bg-white/10 dark:bg-slate-900/60 backdrop-blur-xl border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
             <h3 className="text-xl font-bold text-white flex items-center gap-2">
               <Zap className="w-5 h-5 text-amber-400" />
-              <span>Why Choose SubStore BD?</span>
+              <span>Why Choose Net Zen Bd?</span>
             </h3>
 
             <div className="space-y-4">

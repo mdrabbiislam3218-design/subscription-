@@ -9,7 +9,7 @@
         "email": { "type": "string", "format": "email", "maxLength": 256 },
         "displayName": { "type": "string", "maxLength": 128 },
         "phoneNumber": { "type": "string", "maxLength": 32 },
-        "balance": { "type": "number" },
+        "balance": { "type": "number", "description": "Admin-verified wallet balance in BDT; defaults to 0 on signup and only admins can credit/modify" },
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["uid", "email", "balance", "createdAt"]

@@ -135,7 +135,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
           <div className="space-y-1 text-center sm:text-left">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
               <h1 className="text-2xl font-bold text-white">
-                {user.displayName || 'SubStore Customer'}
+                {user.displayName || 'Net Zen Bd Customer'}
               </h1>
               <span className="text-emerald-300 text-xs font-semibold flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5" /> Verified Account
@@ -174,9 +174,9 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
           </div>
           <div>
             <div className="text-2xl font-extrabold text-blue-600 dark:text-blue-400 tabular-nums">
-              ৳{userProfile ? userProfile.balance.toLocaleString() : '5,000'}
+              ৳{(userProfile?.balance ?? 0).toLocaleString()}
             </div>
-            <div className="text-xs text-slate-500">Account Wallet</div>
+            <div className="text-xs text-slate-500">Verified Account Balance</div>
           </div>
         </div>
 
@@ -383,7 +383,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
                       </div>
                       <p>
                         {order.status === 'Rejected'
-                          ? 'bKash payment could not be verified. Please contact WhatsApp support.'
+                          ? 'bKash payment could not be verified. Please contact WhatsApp support (01307789447).'
                           : 'Waiting for Admin to verify your bKash TrxID and send your key or account credentials.'}
                       </p>
                     </div>

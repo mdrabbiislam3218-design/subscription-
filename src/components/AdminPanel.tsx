@@ -17,20 +17,35 @@ import {
   Check,
   Sparkles,
   AlertTriangle,
-  XCircle
+  XCircle,
+  Users,
+  Wallet,
+  BarChart3
 } from 'lucide-react';
 import { isAdminEmail } from '../firebase';
+import { OrderPerformanceChart } from './OrderPerformanceChart';
+
+export interface AdminUserRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  phoneNumber: string;
+  balance: number;
+  createdAt: string;
+}
 
 interface AdminPanelProps {
   user: any;
   orders: Order[];
   products: Product[];
+  usersList: AdminUserRecord[];
   onUpdateOrderStatus: (orderId: string, newStatus: Order['status']) => Promise<void> | void;
   onDeliverOrder: (
     orderId: string,
     credentials: DeliveredCredential[],
     status: Order['status']
   ) => Promise<void> | void;
+  onUpdateUserBalance: (targetUid: string, newBalance: number) => Promise<void> | void;
   onAddProduct: (product: Product) => Promise<void> | void;
   onEditProduct: (product: Product) => Promise<void> | void;
   onDeleteProduct: (productId: string) => Promise<void> | void;
@@ -96,20 +111,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   user,
   orders,
   products,
+  usersList,
   onUpdateOrderStatus,
   onDeliverOrder,
+  onUpdateUserBalance,
   onAddProduct,
   onEditProduct,
   onDeleteProduct,
   firestoreWarning
 }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'products' | 'add-product'>('orders');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'users' | 'products' | 'add-product'>('dashboard');
   const [orderFilter, setOrderFilter] = useState<'All' | Order['status']>('All');
+  const [orderSearch, setOrderSearch] = useState<string>('');
   const [drafts, setDrafts] = useState<Record<string, DraftItemCredential[]>>({});
   const [editingDeliveryOrderId, setEditingDeliveryOrderId] = useState<string | null>(null);
   const [copiedTrxId, setCopiedTrxId] = useState<string | null>(null);
   const [deliveringOrderId, setDeliveringOrderId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [balanceInputs, setBalanceInputs] = useState<Record<string, string>>({});
+  const [updatingUid, setUpdatingUid] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // New/Edit Product Form State
@@ -122,7 +142,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [deliveryType, setDeliveryType] = useState<'Instant Automated' | 'Within 15 Mins' | 'Manual Verification'>('Manual Verification');
   const [productType, setProductType] = useState<ProductDeliveryFormat>('key');
   const [description, setDescription] = useState('');
-  const [image, setImage] = useState('https://images.unsplash.com/photo-1629654297299-c8506221ca97?auto=format&fit=crop&w=800&q=80');
+  const [image, setImage] = useState('/assets/products/win-11-pro.webp');
   const [badge, setBadge] = useState('Best Seller');
 
   const isAdmin = Boolean(user && isAdminEmail(user.email));
@@ -176,8 +196,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const pendingCount = orders.filter((o) => o.status === 'Pending').length;
   const completedCount = orders.filter((o) => o.status === 'Completed').length;
 
-  const filteredOrders =
-    orderFilter === 'All' ? orders : orders.filter((o) => o.status === orderFilter);
+  const filteredOrders = orders.filter((o) => {
+    const matchesStatus = orderFilter === 'All' || o.status === orderFilter;
+    const q = orderSearch.trim().toLowerCase();
+    if (!q) return matchesStatus;
+    return (
+      matchesStatus &&
+      ((o.id || '').toLowerCase().includes(q) ||
+        (o.trxId || '').toLowerCase().includes(q) ||
+        (o.senderPhone || '').toLowerCase().includes(q) ||
+        (o.customerName || '').toLowerCase().includes(q) ||
+        (o.customerEmail || '').toLowerCase().includes(q))
+    );
+  });
 
   const updateDraftItem = (
     orderId: string,
@@ -304,7 +335,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setDeliveryType('Manual Verification');
     setProductType('key');
     setDescription('');
-    setImage('https://images.unsplash.com/photo-1629654297299-c8506221ca97?auto=format&fit=crop&w=800&q=80');
+    setImage('/assets/products/win-11-pro.webp');
     setBadge('Best Seller');
   };
 
@@ -384,7 +415,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div className="space-y-1.5">
           <div className="inline-flex items-center gap-2 text-blue-300 text-xs font-semibold">
             <ShieldCheck className="w-4 h-4 text-blue-400" />
-            <span>SubStore BD Admin Control Panel</span>
+            <span>Net Zen Bd Admin Control Panel</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
             Order Verification &amp; Fulfillment
@@ -442,6 +473,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* Admin Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-2">
         <button
+          onClick={() => setActiveTab('dashboard')}
+          className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 ${
+            activeTab === 'dashboard'
+              ? 'bg-blue-600 text-white shadow'
+              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span>Dashboard Analytics</span>
+        </button>
+        <button
           onClick={() => setActiveTab('orders')}
           className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
             activeTab === 'orders'
@@ -452,14 +494,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           Orders &amp; Delivery ({orders.length})
         </button>
         <button
-          onClick={() => setActiveTab('dashboard')}
-          className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
-            activeTab === 'dashboard'
+          onClick={() => setActiveTab('users')}
+          className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 ${
+            activeTab === 'users'
               ? 'bg-blue-600 text-white shadow'
               : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
           }`}
         >
-          Dashboard Analytics
+          <Users className="w-3.5 h-3.5" />
+          <span>Users &amp; Verified Balance ({usersList.length})</span>
         </button>
         <button
           onClick={() => setActiveTab('products')}
@@ -489,75 +532,91 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
       {/* Tab 1: Dashboard */}
       {activeTab === 'dashboard' && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-semibold uppercase tracking-wider">Verified &amp; Pending Volume</span>
-              <DollarSign className="w-5 h-5 text-emerald-500" />
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-slate-400">
+                <span className="text-xs font-semibold uppercase tracking-wider">Verified &amp; Pending Volume</span>
+                <DollarSign className="w-5 h-5 text-emerald-500" />
+              </div>
+              <div className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                ৳{totalSales.toLocaleString()}
+              </div>
+              <div className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                {completedCount} completed · {pendingCount} pending review
+              </div>
             </div>
-            <div className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-              ৳{totalSales.toLocaleString()}
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-slate-400">
+                <span className="text-xs font-semibold uppercase tracking-wider">Total Orders</span>
+                <Package className="w-5 h-5 text-blue-500" />
+              </div>
+              <div className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                {orders.length}
+              </div>
+              <div className="text-xs text-blue-600 dark:text-blue-400 font-medium">
+                Manual bKash payment orders
+              </div>
             </div>
-            <div className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-              {completedCount} completed · {pendingCount} pending review
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-slate-400">
+                <span className="text-xs font-semibold uppercase tracking-wider">Active Products</span>
+                <TrendingUp className="w-5 h-5 text-purple-500" />
+              </div>
+              <div className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+                {products.length}
+              </div>
+              <div className="text-xs text-purple-600 dark:text-purple-400 font-medium">
+                Key &amp; Account Password listings
+              </div>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-semibold uppercase tracking-wider">Total Orders</span>
-              <Package className="w-5 h-5 text-blue-500" />
-            </div>
-            <div className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-              {orders.length}
-            </div>
-            <div className="text-xs text-blue-600 dark:text-blue-400 font-medium">
-              Manual bKash payment orders
-            </div>
-          </div>
-
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
-            <div className="flex items-center justify-between text-slate-400">
-              <span className="text-xs font-semibold uppercase tracking-wider">Active Products</span>
-              <TrendingUp className="w-5 h-5 text-purple-500" />
-            </div>
-            <div className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-              {products.length}
-            </div>
-            <div className="text-xs text-purple-600 dark:text-purple-400 font-medium">
-              Key &amp; Account Password listings
-            </div>
-          </div>
+          <OrderPerformanceChart
+            orders={orders}
+            onViewOrders={() => setActiveTab('orders')}
+          />
         </div>
       )}
 
       {/* Tab 2: Orders Management & Delivery */}
       {activeTab === 'orders' && (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div>
               <h3 className="text-xl font-bold text-slate-900 dark:text-white">
                 Customer Orders &amp; Manual Delivery
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Verify customer bKash TrxID and send either a License Key (or click Generate Key) or Email &amp; Password credentials.
+                Verify customer bKash TranID / TrxID and send either a License Key (or click Generate Key) or Email &amp; Password credentials.
               </p>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl overflow-x-auto">
-              {(['All', 'Pending', 'Processing', 'Completed', 'Rejected'] as const).map((status) => (
-                <button
-                  key={status}
-                  onClick={() => setOrderFilter(status)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                    orderFilter === status
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                  }`}
-                >
-                  {status}
-                </button>
-              ))}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <input
+                type="text"
+                value={orderSearch}
+                onChange={(e) => setOrderSearch(e.target.value)}
+                placeholder="Search TranID, Order ID, Email..."
+                className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-blue-500 min-w-[220px]"
+              />
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl overflow-x-auto">
+                {(['All', 'Pending', 'Processing', 'Completed', 'Rejected'] as const).map((status) => (
+                  <button
+                    key={status}
+                    onClick={() => setOrderFilter(status)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                      orderFilter === status
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    {status}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -629,8 +688,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <span className="text-slate-500 dark:text-slate-400">TrxID:</span>
-                        <code className="font-mono font-extrabold text-sm text-slate-900 dark:text-white bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-pink-200 dark:border-pink-800">
+                        <span className="text-slate-500 dark:text-slate-400 font-semibold">
+                          bKash TranID / TrxID:
+                        </span>
+                        <code className="font-mono font-extrabold text-sm text-slate-900 dark:text-white bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-pink-200 dark:border-pink-800 select-all">
                           {order.trxId || 'Not Provided'}
                         </code>
                         {order.trxId && (
@@ -938,6 +999,113 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
 
+      {/* Tab: Users & Admin-Verified Balance */}
+      {activeTab === 'users' && (
+        <div className="space-y-6">
+          <div>
+            <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+              Registered Users &amp; Verified Balance Control
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              All new user accounts start with ৳0 balance. Only Admin can credit or reset a user&apos;s balance after payment verification.
+            </p>
+          </div>
+
+          {usersList.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500 text-sm">
+              No registered user profiles loaded yet.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {usersList.map((u) => {
+                const draftVal = balanceInputs[u.uid] ?? String(u.balance);
+                return (
+                  <div
+                    key={u.uid}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
+                  >
+                    <div className="space-y-1">
+                      <div className="font-bold text-sm text-slate-900 dark:text-white">
+                        {u.displayName || 'Net Zen Bd User'}
+                      </div>
+                      <div className="text-xs text-slate-500 font-mono">
+                        {u.email} · UID: {u.uid.slice(0, 10)}...
+                      </div>
+                      <div className="text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1.5 pt-1 tabular-nums">
+                        <Wallet className="w-3.5 h-3.5" />
+                        <span>Current Verified Balance: ৳{u.balance.toLocaleString()}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="number"
+                        min={0}
+                        value={draftVal}
+                        onChange={(e) =>
+                          setBalanceInputs((prev) => ({ ...prev, [u.uid]: e.target.value }))
+                        }
+                        className="w-32 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold outline-none focus:border-blue-500"
+                        placeholder="Amount ৳"
+                      />
+                      <button
+                        type="button"
+                        disabled={updatingUid === u.uid}
+                        onClick={async () => {
+                          setStatusBanner(null);
+                          setUpdatingUid(u.uid);
+                          try {
+                            const amount = Math.max(0, Number(draftVal) || 0);
+                            await onUpdateUserBalance(u.uid, amount);
+                            setStatusBanner({
+                              type: 'success',
+                              text: `Updated verified balance for ${u.email || u.displayName} to ৳${amount.toLocaleString()}.`
+                            });
+                          } catch {
+                            setStatusBanner({
+                              type: 'error',
+                              text: 'Failed to update user balance in Firestore.'
+                            });
+                          } finally {
+                            setUpdatingUid(null);
+                          }
+                        }}
+                        className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors"
+                      >
+                        {updatingUid === u.uid ? 'Saving...' : 'Set Balance'}
+                      </button>
+                      {u.balance > 0 && (
+                        <button
+                          type="button"
+                          disabled={updatingUid === u.uid}
+                          onClick={async () => {
+                            setStatusBanner(null);
+                            setUpdatingUid(u.uid);
+                            try {
+                              await onUpdateUserBalance(u.uid, 0);
+                              setBalanceInputs((prev) => ({ ...prev, [u.uid]: '0' }));
+                              setStatusBanner({
+                                type: 'success',
+                                text: `Reset balance for ${u.email || u.displayName} to ৳0.`
+                              });
+                            } finally {
+                              setUpdatingUid(null);
+                            }
+                          }}
+                          className="bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 px-3 py-2 rounded-xl text-xs font-semibold hover:bg-red-100"
+                        >
+                          Reset ৳0
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Tab 3: Products Management */}
       {activeTab === 'products' && (
         <div className="space-y-6">
@@ -964,11 +1132,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm flex flex-col justify-between"
               >
                 <div>
-                  <div className="aspect-[16/10] bg-slate-100 dark:bg-slate-800 relative">
+                  <div className="aspect-square bg-slate-100 dark:bg-slate-800 relative flex items-center justify-center">
                     <img
                       src={product.image}
                       alt={product.name}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                       referrerPolicy="no-referrer"
                     />
                   </div>

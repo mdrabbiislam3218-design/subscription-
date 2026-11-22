@@ -38,11 +38,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         <div className="max-h-[90vh] overflow-y-auto p-6 space-y-6">
           
           {/* Product Image Banner */}
-          <div className="relative aspect-[16/10] bg-slate-50 dark:bg-slate-800 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800">
+          <div className="relative aspect-square max-h-[320px] w-full bg-slate-100 dark:bg-slate-800 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex items-center justify-center">
             <img
               src={product.image}
               alt={product.name}
-              className="w-full h-full object-cover"
+              className="w-full h-full object-contain"
               referrerPolicy="no-referrer"
             />
             {discountPercent > 0 && (
@@ -106,7 +106,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-amber-600 font-bold shrink-0">⚠️</span>
-                <span>যেকোনো ইনস্টলেশন সহায়তার জন্য আমাদের ২৪/৭ WhatsApp নাম্বারে যোগাযোগ করতে পারেন।</span>
+                <span>যেকোনো ইনস্টলেশন সহায়তার জন্য আমাদের ২৪/৭ WhatsApp নাম্বারে (01307789447) যোগাযোগ করতে পারেন।</span>
               </li>
             </ul>
           </div>

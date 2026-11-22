@@ -249,7 +249,7 @@ export const OrdersPortal: React.FC<OrdersPortalProps> = ({ orders, onShopMore }
                   </div>
                   <p className="text-slate-500 dark:text-slate-400">
                     {order.status === 'Rejected'
-                      ? 'Your bKash Transaction ID could not be verified. Please contact WhatsApp support with your payment screenshot.'
+                      ? 'Your bKash Transaction ID could not be verified. Please contact WhatsApp support (01307789447) with your payment screenshot.'
                       : 'Admin is verifying your bKash TrxID. Your generated key or account credentials will appear right here as soon as Admin sends them.'}
                   </p>
                 </div>

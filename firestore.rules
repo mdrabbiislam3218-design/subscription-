@@ -101,10 +101,15 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerified() && isValidId(userId) && isOwner(userId) && isValidUser(incoming()) && incoming().uid == request.auth.uid;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && (incoming().balance == 0 || isAdmin());
       allow update: if isVerified() && isValidId(userId) && isValidUser(incoming()) && (
         isAdmin() ||
-        (isOwner(userId) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'email']))
+        (isOwner(userId) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt && incoming().balance == existing().balance && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'email']))
       );
       allow delete: if false;
     }
@@ -117,6 +122,9 @@ service cloud.firestore {
         && isValidOrder(incoming())
         && incoming().userId == request.auth.uid
         && incoming().status == 'Pending'
+        && incoming().trxId is string
+        && incoming().trxId.size() >= 6
+        && incoming().trxId.size() <= 64
         && incoming().licenseKeys.size() == 0;
       allow update: if isVerified()
         && isValidId(orderId)

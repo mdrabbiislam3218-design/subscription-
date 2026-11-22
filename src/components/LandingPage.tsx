@@ -22,7 +22,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterStore, onOpenWh
           </div>
           <div>
             <div className="text-xl font-bold tracking-tight text-white flex items-center gap-1">
-              SubStore <span className="text-blue-500">BD</span>
+              Net Zen <span className="text-blue-500">Bd</span>
             </div>
             <div className="text-[10px] text-slate-400 font-medium uppercase tracking-wider">
               Trusted Digital Marketplace
@@ -140,7 +140,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterStore, onOpenWh
 
       {/* Footer */}
       <footer className="relative z-10 border-t border-slate-900 py-6 text-center text-xs text-slate-500">
-        <p>© 2026 SubStore BD. Bangladesh's Trusted Digital Software & Subscriptions Partner.</p>
+        <p>© 2026 Net Zen Bd. Bangladesh's Trusted Digital Software & Subscriptions Partner.</p>
       </footer>
 
     </div>

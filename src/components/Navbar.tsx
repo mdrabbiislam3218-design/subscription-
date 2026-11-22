@@ -35,7 +35,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Top Announcement Bar */}
       <div className="bg-blue-600 text-white text-xs py-1.5 px-4 text-center font-medium flex items-center justify-center gap-2">
         <ShieldCheck className="w-4 h-4 shrink-0" />
-        <span>Govt Verified Authentic Digital Store · Fast bKash Verification &amp; 24/7 WhatsApp Support</span>
+        <span>Govt Verified Authentic Digital Store · Fast bKash Verification &amp; 24/7 WhatsApp Support (01307789447)</span>
       </div>
 
       {/* Main Header / Top Bar Contract */}
@@ -53,7 +53,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
               <div>
                 <div className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5">
-                  SubStore <span className="text-blue-600">BD</span>
+                  Net Zen <span className="text-blue-600">Bd</span>
                 </div>
                 <div className="text-[10px] text-slate-500 dark:text-slate-400 font-medium tracking-wide uppercase">
                   Digital Software & Keys
@@ -225,7 +225,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2 bg-emerald-600 text-white"
             >
               <MessageCircle className="w-4 h-4" />
-              Chat on WhatsApp (24/7)
+              Chat on WhatsApp (01307789447)
             </button>
           </div>
         )}
