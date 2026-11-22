@@ -32,7 +32,8 @@ export const PRODUCTS: Product[] = [
     ],
     inStock: true,
     warranty: 'Lifetime Replacement Warranty',
-    deliveryType: 'Instant Automated'
+    deliveryType: 'Manual Verification',
+    productType: 'key'
   },
   {
     id: 'office-2021',
@@ -50,11 +51,12 @@ export const PRODUCTS: Product[] = [
       'Includes Word, Excel, PPT, Outlook',
       'Lifetime license for 1 Windows PC',
       'Multi-language support',
-      'Instant key delivery'
+      'Delivered after bKash verification'
     ],
     inStock: true,
     warranty: 'Lifetime Warranty',
-    deliveryType: 'Instant Automated'
+    deliveryType: 'Manual Verification',
+    productType: 'key'
   },
   {
     id: 'chatgpt-plus',
@@ -69,14 +71,15 @@ export const PRODUCTS: Product[] = [
     description: 'Full access to GPT-4o, Advanced Data Analysis, DALL-E 3, custom GPTs, and high-speed priority response times.',
     badge: 'Hot Deal',
     features: [
-      'Private login credentials provided',
+      'Private email & password credentials provided',
       'Access to GPT-4o & o1 models',
       'Voice mode & Vision capabilities enabled',
       'Full 30 days validity guarantee'
     ],
     inStock: true,
     warranty: '30 Days Full Replacement Warranty',
-    deliveryType: 'Instant Automated'
+    deliveryType: 'Manual Verification',
+    productType: 'credentials'
   },
   {
     id: 'telegram-premium',
@@ -93,12 +96,13 @@ export const PRODUCTS: Product[] = [
     features: [
       'Delivered via official Telegram gift link',
       'Full 1 year official subscription',
-      'Instant activation in 1 click',
+      'Activation in 1 click after verification',
       'Verified badge compatibility'
     ],
     inStock: true,
     warranty: '1 Year Full Warranty',
-    deliveryType: 'Instant Automated'
+    deliveryType: 'Manual Verification',
+    productType: 'note'
   },
   {
     id: 'proton-vpn',
@@ -116,11 +120,12 @@ export const PRODUCTS: Product[] = [
       'High speed servers in 110+ countries',
       'Connect up to 10 devices simultaneously',
       'Secure Core architecture',
-      'Instant username & password delivery'
+      'Email & password credentials delivered by admin'
     ],
     inStock: true,
     warranty: '3 Months Replacement Guarantee',
-    deliveryType: 'Instant Automated'
+    deliveryType: 'Manual Verification',
+    productType: 'credentials'
   },
   {
     id: 'google-ai-advanced',
@@ -138,11 +143,12 @@ export const PRODUCTS: Product[] = [
       'Includes 2TB Google Cloud storage',
       'Advanced multimodal reasoning',
       'Integrated with Google Workspace',
-      'Instant account upgrade service'
+      'Account credentials / upgrade delivered within 15 mins'
     ],
     inStock: true,
     warranty: '30 Days Warranty',
-    deliveryType: 'Within 15 Mins'
+    deliveryType: 'Within 15 Mins',
+    productType: 'credentials'
   },
   {
     id: 'google-one-2tb',
@@ -164,7 +170,8 @@ export const PRODUCTS: Product[] = [
     ],
     inStock: true,
     warranty: '1 Year Full Warranty',
-    deliveryType: 'Within 15 Mins'
+    deliveryType: 'Within 15 Mins',
+    productType: 'note'
   },
   {
     id: 'linkedin-premium',
@@ -186,7 +193,8 @@ export const PRODUCTS: Product[] = [
     ],
     inStock: true,
     warranty: '6 Months Warranty',
-    deliveryType: 'Within 15 Mins'
+    deliveryType: 'Within 15 Mins',
+    productType: 'note'
   },
   {
     id: 'canva-pro-1yr',
@@ -201,14 +209,15 @@ export const PRODUCTS: Product[] = [
     description: 'Unlock 100+ million premium stock photos, videos, audio, fonts, Brand Kit, Magic Studio AI tools, and 1TB cloud storage.',
     badge: 'Best Seller',
     features: [
-      'Invitation link sent to your email',
+      'Invitation link sent to your account',
       'Private workspace & designs',
       'Full 12 months access',
-      'Instant automated delivery'
+      'Verified admin delivery'
     ],
     inStock: true,
     warranty: '1 Year Replacement Warranty',
-    deliveryType: 'Instant Automated'
+    deliveryType: 'Manual Verification',
+    productType: 'note'
   },
   {
     id: 'adobe-cc-1mo',
@@ -226,11 +235,12 @@ export const PRODUCTS: Product[] = [
       'Official Adobe cloud license',
       'All apps latest versions supported',
       'Windows & Mac compatible',
-      'Instant account delivery'
+      'Email & password credentials delivered'
     ],
     inStock: true,
     warranty: '30 Days Warranty',
-    deliveryType: 'Instant Automated'
+    deliveryType: 'Manual Verification',
+    productType: 'credentials'
   },
   {
     id: 'nordvpn-1yr',
@@ -248,11 +258,12 @@ export const PRODUCTS: Product[] = [
       'Private account credentials',
       'Connect up to 6 devices',
       'High speed NordLynx protocol',
-      'Instant automated delivery'
+      'Verified admin delivery'
     ],
     inStock: true,
     warranty: '1 Year Full Warranty',
-    deliveryType: 'Instant Automated'
+    deliveryType: 'Manual Verification',
+    productType: 'credentials'
   },
   {
     id: 'm365-family',
@@ -270,11 +281,12 @@ export const PRODUCTS: Product[] = [
       'Official Microsoft invite link',
       '1TB OneDrive for each of 5 users',
       'Word, Excel, PowerPoint, Outlook',
-      'Instant activation'
+      'Delivered after bKash verification'
     ],
     inStock: true,
     warranty: '1 Year Warranty',
-    deliveryType: 'Instant Automated'
+    deliveryType: 'Manual Verification',
+    productType: 'note'
   }
 ];
 

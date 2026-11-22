@@ -1,16 +1,95 @@
-import React, { useState } from 'react';
-import { Order, Product } from '../types';
-import { ShieldCheck, Package, Plus, Trash2, Edit, TrendingUp, DollarSign, Users, CheckCircle, RefreshCw, Clock, Image, X } from 'lucide-react';
-import { db, doc, setDoc, collection, addDoc, deleteDoc } from '../firebase';
+import React, { useEffect, useState } from 'react';
+import { DeliveredCredential, Order, Product, ProductDeliveryFormat } from '../types';
+import {
+  ShieldCheck,
+  Package,
+  Plus,
+  Trash2,
+  Edit,
+  TrendingUp,
+  DollarSign,
+  CheckCircle,
+  Clock,
+  Key,
+  Lock,
+  Send,
+  Copy,
+  Check,
+  Sparkles,
+  AlertTriangle,
+  XCircle
+} from 'lucide-react';
+import { isAdminEmail } from '../firebase';
 
 interface AdminPanelProps {
   user: any;
   orders: Order[];
   products: Product[];
-  onUpdateOrderStatus: (orderId: string, newStatus: 'Pending' | 'Processing' | 'Completed') => void;
-  onAddProduct: (product: Product) => void;
-  onEditProduct: (product: Product) => void;
-  onDeleteProduct: (productId: string) => void;
+  onUpdateOrderStatus: (orderId: string, newStatus: Order['status']) => Promise<void> | void;
+  onDeliverOrder: (
+    orderId: string,
+    credentials: DeliveredCredential[],
+    status: Order['status']
+  ) => Promise<void> | void;
+  onAddProduct: (product: Product) => Promise<void> | void;
+  onEditProduct: (product: Product) => Promise<void> | void;
+  onDeleteProduct: (productId: string) => Promise<void> | void;
+  firestoreWarning?: string | null;
+}
+
+interface DraftItemCredential {
+  productId: string;
+  productName: string;
+  quantity: number;
+  deliveryFormat: ProductDeliveryFormat;
+  key: string;
+  accountEmail: string;
+  accountPassword: string;
+  note: string;
+}
+
+function inferDefaultFormat(item: Order['items'][number], catalog: Product[]): ProductDeliveryFormat {
+  const matched = catalog.find((p) => p.id === item.product.id);
+  const configured = item.product.productType || matched?.productType;
+  if (configured) return configured;
+
+  const cat = (item.product.category || '').toLowerCase();
+  const name = (item.product.name || '').toLowerCase();
+  if (
+    cat.includes('ai') ||
+    cat.includes('vpn') ||
+    name.includes('chatgpt') ||
+    name.includes('adobe') ||
+    name.includes('nordvpn') ||
+    name.includes('proton') ||
+    name.includes('account')
+  ) {
+    return 'credentials';
+  }
+  if (
+    name.includes('canva') ||
+    name.includes('telegram') ||
+    name.includes('linkedin') ||
+    name.includes('google one') ||
+    name.includes('365')
+  ) {
+    return 'note';
+  }
+  return 'key';
+}
+
+function createRandomLicenseKey(): string {
+  const block = () => Math.random().toString(36).substring(2, 7).toUpperCase();
+  return `${block()}-${block()}-${block()}-${block()}`;
+}
+
+function createRandomPassword(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$';
+  let out = '';
+  for (let i = 0; i < 12; i++) {
+    out += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return out;
 }
 
 export const AdminPanel: React.FC<AdminPanelProps> = ({
@@ -18,12 +97,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   orders,
   products,
   onUpdateOrderStatus,
+  onDeliverOrder,
   onAddProduct,
   onEditProduct,
-  onDeleteProduct
+  onDeleteProduct,
+  firestoreWarning
 }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'products' | 'add-product'>('dashboard');
-  
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'products' | 'add-product'>('orders');
+  const [orderFilter, setOrderFilter] = useState<'All' | Order['status']>('All');
+  const [drafts, setDrafts] = useState<Record<string, DraftItemCredential[]>>({});
+  const [editingDeliveryOrderId, setEditingDeliveryOrderId] = useState<string | null>(null);
+  const [copiedTrxId, setCopiedTrxId] = useState<string | null>(null);
+  const [deliveringOrderId, setDeliveringOrderId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   // New/Edit Product Form State
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -31,13 +119,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [price, setPrice] = useState('');
   const [originalPrice, setOriginalPrice] = useState('');
   const [warranty, setWarranty] = useState('Lifetime Warranty');
-  const [deliveryType, setDeliveryType] = useState<'Instant Automated' | 'Within 15 Mins' | 'Manual Verification'>('Instant Automated');
+  const [deliveryType, setDeliveryType] = useState<'Instant Automated' | 'Within 15 Mins' | 'Manual Verification'>('Manual Verification');
+  const [productType, setProductType] = useState<ProductDeliveryFormat>('key');
   const [description, setDescription] = useState('');
   const [image, setImage] = useState('https://images.unsplash.com/photo-1629654297299-c8506221ca97?auto=format&fit=crop&w=800&q=80');
   const [badge, setBadge] = useState('Best Seller');
 
-  // Check admin email
-  const isAdmin = user && user.email === 'pannalsallr@gmail.com';
+  const isAdmin = Boolean(user && isAdminEmail(user.email));
+
+  // Initialize delivery drafts for incoming orders
+  useEffect(() => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const order of orders) {
+        if (!next[order.id]) {
+          const items = order.items || [];
+          next[order.id] = items.map((item, idx) => {
+            const existingDelivered = order.licenseKeys?.[idx];
+            return {
+              productId: item.product.id,
+              productName: item.product.name,
+              quantity: item.quantity,
+              deliveryFormat: existingDelivered?.deliveryFormat || inferDefaultFormat(item, products),
+              key: existingDelivered?.key || '',
+              accountEmail: existingDelivered?.accountEmail || '',
+              accountPassword: existingDelivered?.accountPassword || '',
+              note: existingDelivered?.note || ''
+            };
+          });
+        }
+      }
+      return next;
+    });
+  }, [orders, products]);
 
   if (!isAdmin) {
     return (
@@ -47,13 +161,123 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
         <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Access Denied</h2>
         <p className="text-xs text-slate-500">
-          This Control Panel is restricted to administrators only. You are signed in as <span className="font-semibold text-slate-700 dark:text-slate-300">{user ? user.email : 'Guest'}</span>. Please sign in with <code className="text-blue-600 font-mono">pannalsallr@gmail.com</code> to access admin controls.
+          This Control Panel is restricted to administrators only. You are signed in as{' '}
+          <span className="font-semibold text-slate-700 dark:text-slate-300">
+            {user ? user.email : 'Guest'}
+          </span>.
         </p>
       </div>
     );
   }
 
-  const totalSales = orders.reduce((acc, o) => acc + o.totalAmount, 0);
+  const totalSales = orders
+    .filter((o) => o.status !== 'Rejected')
+    .reduce((acc, o) => acc + o.totalAmount, 0);
+  const pendingCount = orders.filter((o) => o.status === 'Pending').length;
+  const completedCount = orders.filter((o) => o.status === 'Completed').length;
+
+  const filteredOrders =
+    orderFilter === 'All' ? orders : orders.filter((o) => o.status === orderFilter);
+
+  const updateDraftItem = (
+    orderId: string,
+    index: number,
+    patch: Partial<DraftItemCredential>
+  ) => {
+    setDrafts((prev) => {
+      const current = prev[orderId] || [];
+      const updated = current.map((item, i) => (i === index ? { ...item, ...patch } : item));
+      return { ...prev, [orderId]: updated };
+    });
+  };
+
+  const handleCopyTrx = (trx: string) => {
+    navigator.clipboard.writeText(trx);
+    setCopiedTrxId(trx);
+    setTimeout(() => setCopiedTrxId(null), 1800);
+  };
+
+  const handleSendDelivery = async (order: Order) => {
+    setStatusBanner(null);
+    const itemsDraft = drafts[order.id] || [];
+    if (itemsDraft.length === 0) {
+      setStatusBanner({ type: 'error', text: 'No order items found to deliver.' });
+      return;
+    }
+
+    const credentials: DeliveredCredential[] = [];
+    for (const item of itemsDraft) {
+      if (item.deliveryFormat === 'credentials') {
+        if (!item.accountEmail.trim() || !item.accountPassword.trim()) {
+          setStatusBanner({
+            type: 'error',
+            text: `Please enter both Account Email and Password for "${item.productName}".`
+          });
+          return;
+        }
+        credentials.push({
+          productId: item.productId,
+          productName: item.productName,
+          deliveryFormat: 'credentials',
+          key: `Email: ${item.accountEmail.trim()} | Password: ${item.accountPassword.trim()}`,
+          accountEmail: item.accountEmail.trim(),
+          accountPassword: item.accountPassword.trim(),
+          note: item.note.trim() || undefined,
+          deliveredAt: new Date().toISOString()
+        });
+      } else if (item.deliveryFormat === 'key') {
+        if (!item.key.trim()) {
+          setStatusBanner({
+            type: 'error',
+            text: `Please enter or generate a License Key for "${item.productName}".`
+          });
+          return;
+        }
+        credentials.push({
+          productId: item.productId,
+          productName: item.productName,
+          deliveryFormat: 'key',
+          key: item.key.trim(),
+          note: item.note.trim() || undefined,
+          deliveredAt: new Date().toISOString()
+        });
+      } else {
+        if (!item.key.trim() && !item.note.trim()) {
+          setStatusBanner({
+            type: 'error',
+            text: `Please enter the invite link or delivery details for "${item.productName}".`
+          });
+          return;
+        }
+        credentials.push({
+          productId: item.productId,
+          productName: item.productName,
+          deliveryFormat: 'note',
+          key: item.key.trim() || item.note.trim(),
+          note: item.note.trim() || undefined,
+          deliveredAt: new Date().toISOString()
+        });
+      }
+    }
+
+    setDeliveringOrderId(order.id);
+    try {
+      await onDeliverOrder(order.id, credentials, 'Completed');
+      setEditingDeliveryOrderId(null);
+      setStatusBanner({
+        type: 'success',
+        text: `Delivered to ${order.customerName} (${order.id}). Keys/credentials are now live in the customer's account.`
+      });
+    } catch (err) {
+      console.error('Delivery failed:', err);
+      setStatusBanner({
+        type: 'error',
+        text: 'Could not save delivery to Firestore. Check Firestore rules/permissions.'
+      });
+    } finally {
+      setDeliveringOrderId(null);
+    }
+  };
 
   const handleStartEdit = (product: Product) => {
     setEditingProductId(product.id);
@@ -63,6 +287,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setOriginalPrice(product.originalPrice.toString());
     setWarranty(product.warranty);
     setDeliveryType(product.deliveryType);
+    setProductType(product.productType || 'key');
     setDescription(product.description);
     setImage(product.image);
     setBadge(product.badge || 'Best Seller');
@@ -76,107 +301,186 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setPrice('');
     setOriginalPrice('');
     setWarranty('Lifetime Warranty');
+    setDeliveryType('Manual Verification');
+    setProductType('key');
     setDescription('');
     setImage('https://images.unsplash.com/photo-1629654297299-c8506221ca97?auto=format&fit=crop&w=800&q=80');
     setBadge('Best Seller');
   };
 
-  const handleSaveProduct = (e: React.FormEvent) => {
+  const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !price) {
-      alert('Please fill in product name and price.');
+    setStatusBanner(null);
+
+    if (!name.trim() || !price) {
+      setStatusBanner({ type: 'error', text: 'Please fill in product name and selling price.' });
       return;
     }
 
-    if (editingProductId) {
-      const updatedProd: Product = {
-        id: editingProductId,
-        name,
-        category,
-        price: Number(price),
-        originalPrice: Number(originalPrice) || Number(price) * 1.3,
-        rating: 5.0,
-        reviewsCount: 10,
-        soldCount: 50,
-        image,
-        description,
-        badge,
-        features: ['100% Genuine Retail Key', 'Official Online Activation', 'Instant Automated Delivery'],
-        inStock: true,
-        warranty,
-        deliveryType
-      };
-      onEditProduct(updatedProd);
-      alert('Product updated successfully!');
-    } else {
-      const newProd: Product = {
-        id: 'prod-' + Date.now(),
-        name,
-        category,
-        price: Number(price),
-        originalPrice: Number(originalPrice) || Number(price) * 1.3,
-        rating: 5.0,
-        reviewsCount: 1,
-        soldCount: 0,
-        image,
-        description,
-        badge,
-        features: ['100% Genuine Retail Key', 'Official Online Activation', 'Instant Automated Delivery'],
-        inStock: true,
-        warranty,
-        deliveryType
-      };
-      onAddProduct(newProd);
-      alert('Product added successfully!');
-    }
+    const baseFeatures =
+      productType === 'credentials'
+        ? ['Private Email & Password Credentials', 'Verified Admin Delivery', 'Full Replacement Support']
+        : productType === 'note'
+          ? ['Direct Invite / Activation Link', 'Verified Admin Delivery', 'Full Replacement Support']
+          : ['100% Genuine Retail Key', 'Official Online Activation', 'Delivered After bKash Verification'];
 
-    handleResetForm();
-    setActiveTab('products');
+    try {
+      if (editingProductId) {
+        const existingProd = products.find((p) => p.id === editingProductId);
+        const updatedProd: Product = {
+          id: editingProductId,
+          name: name.trim(),
+          category,
+          price: Number(price),
+          originalPrice: Number(originalPrice) || Math.round(Number(price) * 1.3),
+          rating: existingProd?.rating ?? 5.0,
+          reviewsCount: existingProd?.reviewsCount ?? 10,
+          soldCount: existingProd?.soldCount ?? 50,
+          image: image.trim(),
+          description: description.trim(),
+          badge: badge.trim() || 'Best Seller',
+          features: existingProd?.features || baseFeatures,
+          inStock: true,
+          warranty: warranty.trim(),
+          deliveryType,
+          productType
+        };
+        await onEditProduct(updatedProd);
+        setStatusBanner({ type: 'success', text: `Product "${updatedProd.name}" updated.` });
+      } else {
+        const newProd: Product = {
+          id: 'prod-' + Date.now(),
+          name: name.trim(),
+          category,
+          price: Number(price),
+          originalPrice: Number(originalPrice) || Math.round(Number(price) * 1.3),
+          rating: 5.0,
+          reviewsCount: 1,
+          soldCount: 0,
+          image: image.trim(),
+          description: description.trim(),
+          badge: badge.trim() || 'New',
+          features: baseFeatures,
+          inStock: true,
+          warranty: warranty.trim(),
+          deliveryType,
+          productType
+        };
+        await onAddProduct(newProd);
+        setStatusBanner({ type: 'success', text: `Product "${newProd.name}" published.` });
+      }
+      handleResetForm();
+      setActiveTab('products');
+    } catch (err) {
+      console.error('Error saving product:', err);
+      setStatusBanner({ type: 'error', text: 'Failed to save product to catalog.' });
+    }
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-12 space-y-8">
-      
+    <div className="max-w-7xl mx-auto px-4 py-10 space-y-8">
       {/* Admin Header */}
-      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-950 text-white rounded-3xl p-8 shadow-xl flex flex-col md:flex-row items-center justify-between gap-6">
-        <div className="space-y-1 text-center md:text-left">
-          <div className="inline-flex items-center gap-2 bg-blue-500/20 text-blue-300 text-xs font-semibold px-3 py-1 rounded-full border border-blue-400/30">
+      <div className="bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white rounded-3xl p-7 sm:p-8 shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-2 text-blue-300 text-xs font-semibold">
             <ShieldCheck className="w-4 h-4 text-blue-400" />
-            <span>SubStore BD Secure Admin Control Panel</span>
+            <span>SubStore BD Admin Control Panel</span>
           </div>
-          <h1 className="text-3xl font-extrabold text-white">Welcome, Admin Rabbi</h1>
-          <p className="text-xs text-slate-300">Manage orders, update live statuses, and add or edit digital products.</p>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
+            Order Verification &amp; Fulfillment
+          </h1>
+          <p className="text-xs text-slate-300">
+            Verify bKash Send Money (01307789447) TrxIDs, send Account Passwords or License Keys, and manage your catalog.
+          </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="w-3 h-3 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-xs font-mono bg-white/10 px-3 py-1 rounded-lg text-slate-200">pannalsallr@gmail.com</span>
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="bg-white/10 px-3.5 py-2 rounded-xl font-mono text-slate-200">
+            {user.email}
+          </div>
+          {pendingCount > 0 && (
+            <button
+              onClick={() => {
+                setActiveTab('orders');
+                setOrderFilter('Pending');
+              }}
+              className="bg-[#E2136E] hover:bg-[#C40E5D] text-white font-bold px-3.5 py-2 rounded-xl transition-colors tabular-nums"
+            >
+              {pendingCount} Pending Verification
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Firestore Warning if any */}
+      {firestoreWarning && (
+        <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <span>{firestoreWarning}</span>
+        </div>
+      )}
+
+      {/* Status Banner */}
+      {statusBanner && (
+        <div
+          className={`p-4 rounded-2xl border text-xs font-medium flex items-center justify-between gap-3 ${
+            statusBanner.type === 'success'
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+              : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
+          }`}
+        >
+          <span>{statusBanner.text}</span>
+          <button
+            onClick={() => setStatusBanner(null)}
+            className="text-xs font-bold underline shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Admin Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-2">
         <button
-          onClick={() => setActiveTab('dashboard')}
-          className={`px-6 py-3 rounded-xl text-xs font-bold transition-all ${activeTab === 'dashboard' ? 'bg-blue-600 text-white shadow' : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'}`}
+          onClick={() => setActiveTab('orders')}
+          className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
+            activeTab === 'orders'
+              ? 'bg-blue-600 text-white shadow'
+              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+          }`}
         >
-          📊 Dashboard & Analytics
+          Orders &amp; Delivery ({orders.length})
         </button>
         <button
-          onClick={() => setActiveTab('orders')}
-          className={`px-6 py-3 rounded-xl text-xs font-bold transition-all ${activeTab === 'orders' ? 'bg-blue-600 text-white shadow' : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'}`}
+          onClick={() => setActiveTab('dashboard')}
+          className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
+            activeTab === 'dashboard'
+              ? 'bg-blue-600 text-white shadow'
+              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+          }`}
         >
-          📦 Orders Management ({orders.length})
+          Dashboard Analytics
         </button>
         <button
           onClick={() => setActiveTab('products')}
-          className={`px-6 py-3 rounded-xl text-xs font-bold transition-all ${activeTab === 'products' ? 'bg-blue-600 text-white shadow' : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'}`}
+          className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all ${
+            activeTab === 'products'
+              ? 'bg-blue-600 text-white shadow'
+              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+          }`}
         >
-          🛍️ Product Catalog ({products.length})
+          Product Catalog ({products.length})
         </button>
         <button
-          onClick={() => { handleResetForm(); setActiveTab('add-product'); }}
-          className={`px-6 py-3 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${activeTab === 'add-product' ? 'bg-emerald-600 text-white shadow' : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200'}`}
+          onClick={() => {
+            handleResetForm();
+            setActiveTab('add-product');
+          }}
+          className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 ${
+            activeTab === 'add-product'
+              ? 'bg-emerald-600 text-white shadow'
+              : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+          }`}
         >
           <Plus className="w-4 h-4" />
           <span>Add New Product</span>
@@ -185,91 +489,450 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
       {/* Tab 1: Dashboard */}
       {activeTab === 'dashboard' && (
-        <div className="space-y-8">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
-              <div className="flex items-center justify-between text-slate-400">
-                <span className="text-xs font-semibold uppercase tracking-wider">Total Revenue</span>
-                <DollarSign className="w-5 h-5 text-emerald-500" />
-              </div>
-              <div className="text-3xl font-extrabold text-slate-900 dark:text-white">৳{totalSales.toLocaleString()}</div>
-              <div className="text-[11px] text-emerald-600 font-medium">Real-time Firestore sales analytics</div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
+            <div className="flex items-center justify-between text-slate-400">
+              <span className="text-xs font-semibold uppercase tracking-wider">Verified &amp; Pending Volume</span>
+              <DollarSign className="w-5 h-5 text-emerald-500" />
             </div>
-
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
-              <div className="flex items-center justify-between text-slate-400">
-                <span className="text-xs font-semibold uppercase tracking-wider">Total Orders</span>
-                <Package className="w-5 h-5 text-blue-500" />
-              </div>
-              <div className="text-3xl font-extrabold text-slate-900 dark:text-white">{orders.length}</div>
-              <div className="text-[11px] text-blue-600 font-medium">Customer purchases processed</div>
+            <div className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+              ৳{totalSales.toLocaleString()}
             </div>
+            <div className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+              {completedCount} completed · {pendingCount} pending review
+            </div>
+          </div>
 
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
-              <div className="flex items-center justify-between text-slate-400">
-                <span className="text-xs font-semibold uppercase tracking-wider">Active Products</span>
-                <TrendingUp className="w-5 h-5 text-purple-500" />
-              </div>
-              <div className="text-3xl font-extrabold text-slate-900 dark:text-white">{products.length}</div>
-              <div className="text-[11px] text-purple-600 font-medium">Digital licenses & subscriptions</div>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
+            <div className="flex items-center justify-between text-slate-400">
+              <span className="text-xs font-semibold uppercase tracking-wider">Total Orders</span>
+              <Package className="w-5 h-5 text-blue-500" />
+            </div>
+            <div className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+              {orders.length}
+            </div>
+            <div className="text-xs text-blue-600 dark:text-blue-400 font-medium">
+              Manual bKash payment orders
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm space-y-2">
+            <div className="flex items-center justify-between text-slate-400">
+              <span className="text-xs font-semibold uppercase tracking-wider">Active Products</span>
+              <TrendingUp className="w-5 h-5 text-purple-500" />
+            </div>
+            <div className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
+              {products.length}
+            </div>
+            <div className="text-xs text-purple-600 dark:text-purple-400 font-medium">
+              Key &amp; Account Password listings
             </div>
           </div>
         </div>
       )}
 
-      {/* Tab 2: Orders Management */}
+      {/* Tab 2: Orders Management & Delivery */}
       {activeTab === 'orders' && (
         <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white">Customer Orders Management</h3>
-            <span className="text-xs text-slate-500">Update status to instantly notify customers in real time</span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                Customer Orders &amp; Manual Delivery
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Verify customer bKash TrxID and send either a License Key (or click Generate Key) or Email &amp; Password credentials.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl overflow-x-auto">
+              {(['All', 'Pending', 'Processing', 'Completed', 'Rejected'] as const).map((status) => (
+                <button
+                  key={status}
+                  onClick={() => setOrderFilter(status)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                    orderFilter === status
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                  }`}
+                >
+                  {status}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {orders.length === 0 ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500">
-              No orders received yet.
+          {filteredOrders.length === 0 ? (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500 text-sm">
+              No orders in "{orderFilter}" status.
             </div>
           ) : (
-            <div className="space-y-4">
-              {orders.map(order => (
-                <div key={order.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-4 shadow-sm">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800 text-xs">
-                    <div>
-                      <div className="font-mono font-bold text-slate-900 dark:text-white text-sm">{order.id}</div>
-                      <div className="text-slate-500">Customer: <strong className="text-slate-700 dark:text-slate-300">{order.customerName}</strong> ({order.customerPhone} / {order.customerEmail})</div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-slate-500">Status:</span>
-                      <select
-                        value={order.status}
-                        onChange={(e) => onUpdateOrderStatus(order.id, e.target.value as any)}
-                        className="bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-bold px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs outline-none"
-                      >
-                        <option value="Pending">Pending</option>
-                        <option value="Processing">Processing</option>
-                        <option value="Completed">Delivered / Completed</option>
-                      </select>
-                    </div>
-                  </div>
+            <div className="space-y-6">
+              {filteredOrders.map((order) => {
+                const itemsDraft = drafts[order.id] || [];
+                const isCompleted = order.status === 'Completed';
+                const showComposer = !isCompleted || editingDeliveryOrderId === order.id;
 
-                  <div className="space-y-2">
-                    <div className="text-xs font-bold text-slate-400 uppercase tracking-wider">Ordered Items & Keys</div>
-                    {order.licenseKeys && order.licenseKeys.map((lk, idx) => (
-                      <div key={idx} className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl text-xs space-y-1">
-                        <div className="font-semibold text-slate-900 dark:text-white">{lk.productName}</div>
-                        <div className="font-mono text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-900 p-2 rounded border border-slate-200 dark:border-slate-800 select-all">
-                          {lk.key}
+                return (
+                  <div
+                    key={order.id}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 space-y-5 shadow-sm"
+                  >
+                    {/* Order Top Bar */}
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="font-mono font-bold text-slate-900 dark:text-white text-base">
+                            {order.id}
+                          </span>
+                          <span className="text-xs font-semibold text-slate-500">·</span>
+                          <span
+                            className={`text-xs font-bold flex items-center gap-1 ${
+                              order.status === 'Completed'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : order.status === 'Rejected'
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : order.status === 'Processing'
+                                    ? 'text-blue-600 dark:text-blue-400'
+                                    : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {order.status === 'Completed' && <CheckCircle className="w-3.5 h-3.5" />}
+                            {order.status === 'Pending' && <Clock className="w-3.5 h-3.5" />}
+                            {order.status === 'Rejected' && <XCircle className="w-3.5 h-3.5" />}
+                            <span>{order.status}</span>
+                          </span>
+                          <span className="text-xs text-slate-400">· {order.date}</span>
+                        </div>
+                        <div className="text-xs text-slate-600 dark:text-slate-400">
+                          Customer: <strong className="text-slate-900 dark:text-white">{order.customerName}</strong> ·{' '}
+                          {order.customerPhone} · {order.customerEmail}
                         </div>
                       </div>
-                    ))}
-                  </div>
 
-                  <div className="flex items-center justify-between text-xs pt-2 font-medium">
-                    <span className="text-slate-500">Payment: {order.paymentMethod} on {order.date}</span>
-                    <span className="text-sm font-extrabold text-blue-600">Total: ৳{order.totalAmount.toLocaleString()}</span>
+                      <div className="text-left lg:text-right">
+                        <div className="text-[11px] text-slate-500">Order Total</div>
+                        <div className="text-xl font-extrabold text-[#E2136E] dark:text-pink-400 tabular-nums">
+                          ৳{order.totalAmount.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* bKash Payment Verification Strip */}
+                    <div className="p-4 rounded-2xl bg-pink-50/70 dark:bg-[#E2136E]/10 border border-pink-200/80 dark:border-pink-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div className="space-y-1">
+                        <div className="font-bold text-[#E2136E] dark:text-pink-400">
+                          {order.paymentMethod || 'bKash Personal'} ({order.paymentNumber || '01307789447'})
+                        </div>
+                        <div className="text-slate-700 dark:text-slate-300">
+                          Sender Number: <strong className="font-mono">{order.senderPhone || order.customerPhone}</strong>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-slate-500 dark:text-slate-400">TrxID:</span>
+                        <code className="font-mono font-extrabold text-sm text-slate-900 dark:text-white bg-white dark:bg-slate-900 px-3 py-1.5 rounded-lg border border-pink-200 dark:border-pink-800">
+                          {order.trxId || 'Not Provided'}
+                        </code>
+                        {order.trxId && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyTrx(order.trxId!)}
+                            className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-[#E2136E]"
+                            title="Copy TrxID"
+                          >
+                            {copiedTrxId === order.trxId ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Delivered Credentials View (when Completed and not editing) */}
+                    {isCompleted && !showComposer && (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                            Delivered Products to Customer Account
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setEditingDeliveryOrderId(order.id)}
+                            className="text-xs font-semibold text-blue-600 hover:underline flex items-center gap-1"
+                          >
+                            <Edit className="w-3.5 h-3.5" />
+                            <span>Edit / Resend</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {(order.licenseKeys || []).map((lk, idx) => (
+                            <div
+                              key={idx}
+                              className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5"
+                            >
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {lk.productName}
+                              </div>
+                              {lk.deliveryFormat === 'credentials' || lk.accountEmail || lk.accountPassword ? (
+                                <div className="space-y-1 font-mono text-slate-700 dark:text-slate-200">
+                                  <div>Email: <span className="font-bold">{lk.accountEmail}</span></div>
+                                  <div>Password: <span className="font-bold">{lk.accountPassword}</span></div>
+                                </div>
+                              ) : (
+                                <div className="font-mono font-bold text-blue-600 dark:text-blue-400 break-all">
+                                  {lk.key}
+                                </div>
+                              )}
+                              {lk.note && (
+                                <div className="text-[11px] text-slate-500">Note: {lk.note}</div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Fulfillment Composer */}
+                    {showComposer && (
+                      <div className="space-y-4">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                            Prepare &amp; Send Product Credentials / Keys
+                          </span>
+                          {editingDeliveryOrderId === order.id && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingDeliveryOrderId(null)}
+                              className="text-xs text-slate-500 hover:text-slate-800"
+                            >
+                              Cancel Edit
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="space-y-4">
+                          {itemsDraft.map((draft, idx) => (
+                            <div
+                              key={idx}
+                              className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 space-y-3"
+                            >
+                              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div className="text-sm font-bold text-slate-900 dark:text-white">
+                                  {draft.productName}{' '}
+                                  <span className="text-xs font-medium text-slate-500">
+                                    (Qty: {draft.quantity})
+                                  </span>
+                                </div>
+
+                                {/* Delivery Mode Switcher */}
+                                <div className="flex items-center gap-1 p-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateDraftItem(order.id, idx, { deliveryFormat: 'key' })
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors ${
+                                      draft.deliveryFormat === 'key'
+                                        ? 'bg-blue-600 text-white'
+                                        : 'text-slate-600 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    <Key className="w-3 h-3" />
+                                    <span>License Key</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateDraftItem(order.id, idx, { deliveryFormat: 'credentials' })
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors ${
+                                      draft.deliveryFormat === 'credentials'
+                                        ? 'bg-blue-600 text-white'
+                                        : 'text-slate-600 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    <Lock className="w-3 h-3" />
+                                    <span>Email &amp; Password</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateDraftItem(order.id, idx, { deliveryFormat: 'note' })
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                                      draft.deliveryFormat === 'note'
+                                        ? 'bg-blue-600 text-white'
+                                        : 'text-slate-600 dark:text-slate-400'
+                                    }`}
+                                  >
+                                    Link / Note
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Mode 1: License Key */}
+                              {draft.deliveryFormat === 'key' && (
+                                <div className="space-y-2.5">
+                                  <div className="flex flex-col sm:flex-row gap-2">
+                                    <input
+                                      type="text"
+                                      value={draft.key}
+                                      onChange={(e) =>
+                                        updateDraftItem(order.id, idx, { key: e.target.value })
+                                      }
+                                      placeholder="Enter license key or click Generate Key"
+                                      className="flex-1 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold outline-none focus:border-blue-500"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateDraftItem(order.id, idx, {
+                                          key: createRandomLicenseKey()
+                                        })
+                                      }
+                                      className="bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0"
+                                    >
+                                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                                      <span>Generate Key</span>
+                                    </button>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={draft.note}
+                                    onChange={(e) =>
+                                      updateDraftItem(order.id, idx, { note: e.target.value })
+                                    }
+                                    placeholder="Optional activation note (e.g. Redeem in Settings > Activation)"
+                                    className="w-full bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-blue-500"
+                                  />
+                                </div>
+                              )}
+
+                              {/* Mode 2: Email & Password (Password-type product) */}
+                              {draft.deliveryFormat === 'credentials' && (
+                                <div className="space-y-2.5">
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                    <input
+                                      type="text"
+                                      value={draft.accountEmail}
+                                      onChange={(e) =>
+                                        updateDraftItem(order.id, idx, {
+                                          accountEmail: e.target.value
+                                        })
+                                      }
+                                      placeholder="Account Email / Username"
+                                      className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono outline-none focus:border-blue-500"
+                                    />
+                                    <div className="flex gap-2">
+                                      <input
+                                        type="text"
+                                        value={draft.accountPassword}
+                                        onChange={(e) =>
+                                          updateDraftItem(order.id, idx, {
+                                            accountPassword: e.target.value
+                                          })
+                                        }
+                                        placeholder="Account Password"
+                                        className="flex-1 bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold outline-none focus:border-blue-500"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateDraftItem(order.id, idx, {
+                                            accountPassword: createRandomPassword()
+                                          })
+                                        }
+                                        className="bg-slate-900 dark:bg-slate-700 hover:bg-slate-800 text-white px-3 py-2.5 rounded-xl text-[11px] font-semibold shrink-0"
+                                        title="Generate strong password"
+                                      >
+                                        Gen
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={draft.note}
+                                    onChange={(e) =>
+                                      updateDraftItem(order.id, idx, { note: e.target.value })
+                                    }
+                                    placeholder="Optional account note (e.g. Private account · Do not change password)"
+                                    className="w-full bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-blue-500"
+                                  />
+                                </div>
+                              )}
+
+                              {/* Mode 3: Invite Link / Custom Note */}
+                              {draft.deliveryFormat === 'note' && (
+                                <div className="space-y-2.5">
+                                  <input
+                                    type="text"
+                                    value={draft.key}
+                                    onChange={(e) =>
+                                      updateDraftItem(order.id, idx, { key: e.target.value })
+                                    }
+                                    placeholder="Enter invite link, gift URL, or activation code"
+                                    className="w-full bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono outline-none focus:border-blue-500"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={draft.note}
+                                    onChange={(e) =>
+                                      updateDraftItem(order.id, idx, { note: e.target.value })
+                                    }
+                                    placeholder="Instructions for customer"
+                                    className="w-full bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-blue-500"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Order Fulfillment Action Bar */}
+                        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                          <div className="flex items-center gap-2">
+                            {order.status !== 'Processing' && (
+                              <button
+                                type="button"
+                                onClick={() => onUpdateOrderStatus(order.id, 'Processing')}
+                                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100"
+                              >
+                                Mark Processing
+                              </button>
+                            )}
+                            {order.status !== 'Rejected' && (
+                              <button
+                                type="button"
+                                onClick={() => onUpdateOrderStatus(order.id, 'Rejected')}
+                                className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900 hover:bg-red-100"
+                              >
+                                Reject Payment
+                              </button>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={deliveringOrderId === order.id}
+                            onClick={() => handleSendDelivery(order)}
+                            className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white px-5 py-2.5 rounded-xl text-xs font-bold shadow flex items-center gap-2 transition-colors"
+                          >
+                            <Send className="w-4 h-4" />
+                            <span>
+                              {deliveringOrderId === order.id
+                                ? 'Sending...'
+                                : 'Send to User & Mark Completed'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -279,9 +942,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {activeTab === 'products' && (
         <div className="space-y-6">
           <div className="flex items-center justify-between">
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white">Store Product Catalog ({products.length})</h3>
+            <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+              Store Product Catalog ({products.length})
+            </h3>
             <button
-              onClick={() => { handleResetForm(); setActiveTab('add-product'); }}
+              onClick={() => {
+                handleResetForm();
+                setActiveTab('add-product');
+              }}
               className="bg-blue-600 text-white px-4 py-2 rounded-xl text-xs font-semibold shadow flex items-center gap-1.5"
             >
               <Plus className="w-4 h-4" />
@@ -290,42 +958,83 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {products.map(product => (
-              <div key={product.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm flex flex-col justify-between">
+            {products.map((product) => (
+              <div
+                key={product.id}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm flex flex-col justify-between"
+              >
                 <div>
                   <div className="aspect-[16/10] bg-slate-100 dark:bg-slate-800 relative">
-                    <img src={product.image} alt={product.name} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                    <span className="absolute top-3 left-3 bg-blue-600 text-white text-[10px] font-bold px-2.5 py-1 rounded-lg">
-                      {product.category}
-                    </span>
+                    <img
+                      src={product.image}
+                      alt={product.name}
+                      className="w-full h-full object-cover"
+                      referrerPolicy="no-referrer"
+                    />
                   </div>
                   <div className="p-5 space-y-2">
-                    <h4 className="font-bold text-slate-900 dark:text-white text-sm line-clamp-2">{product.name}</h4>
+                    <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                      <span>{product.category}</span>
+                      <span>·</span>
+                      <span className="font-semibold text-blue-600 dark:text-blue-400">
+                        {product.productType === 'credentials'
+                          ? 'Email & Password'
+                          : product.productType === 'note'
+                            ? 'Link / Note'
+                            : 'License Key'}
+                      </span>
+                    </div>
+                    <h4 className="font-bold text-slate-900 dark:text-white text-sm line-clamp-2">
+                      {product.name}
+                    </h4>
                     <div className="text-xs text-slate-500">{product.warranty}</div>
-                    <div className="text-lg font-extrabold text-blue-600">৳{product.price.toLocaleString()}</div>
+                    <div className="text-lg font-extrabold text-blue-600 tabular-nums">
+                      ৳{product.price.toLocaleString()}
+                    </div>
                   </div>
                 </div>
 
-                <div className="p-5 pt-0 grid grid-cols-2 gap-2">
-                  <button
-                    onClick={() => handleStartEdit(product)}
-                    className="bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 text-blue-600 dark:text-blue-400 font-semibold py-2.5 rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 border border-blue-200 dark:border-blue-900"
-                  >
-                    <Edit className="w-4 h-4" />
-                    <span>Edit</span>
-                  </button>
+                <div className="p-5 pt-0 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      onClick={() => handleStartEdit(product)}
+                      className="bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 text-blue-600 dark:text-blue-400 font-semibold py-2.5 rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 border border-blue-200 dark:border-blue-900"
+                    >
+                      <Edit className="w-4 h-4" />
+                      <span>Edit</span>
+                    </button>
 
-                  <button
-                    onClick={() => {
-                      if (confirm(`Are you sure you want to delete ${product.name}?`)) {
-                        onDeleteProduct(product.id);
-                      }
-                    }}
-                    className="bg-red-50 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400 font-semibold py-2.5 rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 border border-red-200 dark:border-red-900"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    <span>Delete</span>
-                  </button>
+                    <button
+                      onClick={() => setConfirmDeleteId(product.id)}
+                      className="bg-red-50 dark:bg-red-950/40 hover:bg-red-100 text-red-600 dark:text-red-400 font-semibold py-2.5 rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5 border border-red-200 dark:border-red-900"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+
+                  {confirmDeleteId === product.id && (
+                    <div className="p-2.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 flex items-center justify-between text-xs">
+                      <span className="text-red-700 dark:text-red-300 font-semibold">Confirm delete?</span>
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="text-slate-600 dark:text-slate-400 font-semibold"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          onClick={() => {
+                            onDeleteProduct(product.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="text-red-600 font-bold"
+                        >
+                          Yes, Delete
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -335,18 +1044,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
       {/* Tab 4: Add / Edit Product Form */}
       {activeTab === 'add-product' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 sm:p-12 shadow-sm max-w-2xl mx-auto">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 sm:p-10 shadow-sm max-w-2xl mx-auto">
           <div className="flex items-center justify-between mb-6">
             <div>
               <h3 className="text-2xl font-bold text-slate-900 dark:text-white">
                 {editingProductId ? 'Edit Digital Product' : 'Add New Digital Product'}
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                {editingProductId ? 'Update existing product details below.' : 'Fill out the details below to list a new software license or subscription.'}
+                Configure whether this product delivers as a License Key or Email &amp; Password credentials.
               </p>
             </div>
             <button
-              onClick={() => { handleResetForm(); setActiveTab('products'); }}
+              onClick={() => {
+                handleResetForm();
+                setActiveTab('products');
+              }}
               className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
             >
               Cancel
@@ -355,20 +1067,77 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
           <form onSubmit={handleSaveProduct} className="space-y-4">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Product Title</label>
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Product Title
+              </label>
               <input
                 type="text"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Windows 11 Pro Retail License"
+                placeholder="e.g. ChatGPT Plus 1 Month Private Account"
                 className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 rounded-xl text-sm border border-transparent focus:border-blue-500 outline-none"
               />
             </div>
 
+            {/* Delivery Format Selector (Key vs Password vs Link) */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Product Delivery Format (When Sending to Customer)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setProductType('key')}
+                  className={`p-3 rounded-xl border text-left transition-all ${
+                    productType === 'key'
+                      ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-600 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-bold flex items-center gap-1.5">
+                    <Key className="w-3.5 h-3.5" />
+                    <span>License Key</span>
+                  </div>
+                  <div className="text-[11px] opacity-75 mt-0.5">Serial or generated key</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setProductType('credentials')}
+                  className={`p-3 rounded-xl border text-left transition-all ${
+                    productType === 'credentials'
+                      ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-600 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-bold flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Email &amp; Password</span>
+                  </div>
+                  <div className="text-[11px] opacity-75 mt-0.5">Account login delivery</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setProductType('note')}
+                  className={`p-3 rounded-xl border text-left transition-all ${
+                    productType === 'note'
+                      ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-600 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <div className="text-xs font-bold">Gift Link / Note</div>
+                  <div className="text-[11px] opacity-75 mt-0.5">Invite link or custom</div>
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Category</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Category
+                </label>
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
@@ -377,15 +1146,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <option>Windows</option>
                   <option>Microsoft Office</option>
                   <option>AI Subscriptions</option>
-                  <option>VPN & Security</option>
-                  <option>Streaming & Social</option>
+                  <option>VPN &amp; Security</option>
+                  <option>Streaming &amp; Social</option>
                   <option>Productivity</option>
                   <option>Professional</option>
                 </select>
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Warranty</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Warranty
+                </label>
                 <input
                   type="text"
                   value={warranty}
@@ -398,7 +1169,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Selling Price (৳)</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Selling Price (৳)
+                </label>
                 <input
                   type="number"
                   required
@@ -410,7 +1183,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Original Price (৳)</label>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Original Price (৳)
+                </label>
                 <input
                   type="number"
                   value={originalPrice}
@@ -422,7 +1197,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Image Gallery URL (Unsplash / Direct Link)</label>
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Image URL
+              </label>
               <input
                 type="text"
                 value={image}
@@ -433,13 +1210,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Product Description</label>
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Product Description
+              </label>
               <textarea
                 rows={3}
                 required
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Genuine license with instant automated delivery..."
+                placeholder="Genuine digital product delivered to your account after bKash verification..."
                 className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 p-3.5 rounded-xl text-sm border border-transparent focus:border-blue-500 outline-none resize-none"
               />
             </div>
@@ -453,7 +1232,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </form>
         </div>
       )}
-
     </div>
   );
 };

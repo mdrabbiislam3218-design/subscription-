@@ -1,10 +1,26 @@
 import React, { useState, useEffect } from 'react';
 import { CATEGORIES, PRODUCTS, REVIEWS } from './data';
-import { Product, CartItem, Order } from './types';
-import { auth, googleProvider, signInWithPopup, signOut, db, doc, getDoc, setDoc, collection, getDocs, addDoc, query, where, onSnapshot } from './firebase';
+import { Product, CartItem, Order, DeliveredCredential } from './types';
+import {
+  auth,
+  googleProvider,
+  signInWithPopup,
+  signOut,
+  db,
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  collection,
+  query,
+  where,
+  onSnapshot,
+  isAdminEmail,
+  handleFirestoreError,
+  OperationType
+} from './firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { Navbar } from './components/Navbar';
-import { Hero } from './components/Hero';
 import { ProductCard } from './components/ProductCard';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
@@ -14,11 +30,24 @@ import { BlogSection } from './components/BlogSection';
 import { AccountPortal } from './components/AccountPortal';
 import { AdminPanel } from './components/AdminPanel';
 import { WhatsAppModal } from './components/WhatsAppModal';
-import { ShieldCheck, Star, Headphones, Award, Zap, ArrowLeft, LogIn } from 'lucide-react';
+import { ShieldCheck, Star, Headphones, Award, Zap, LogIn, User } from 'lucide-react';
+
+function sortOrdersNewest(list: Order[]): Order[] {
+  return [...list].sort((a, b) => {
+    const tA = a.createdAt ? Date.parse(a.createdAt) : 0;
+    const tB = b.createdAt ? Date.parse(b.createdAt) : 0;
+    return tB - tA;
+  });
+}
 
 export default function App() {
   const [user, setUser] = useState<any>(null);
-  const [userProfile, setUserProfile] = useState<{ balance: number; displayName: string; phoneNumber: string; email: string } | null>(null);
+  const [userProfile, setUserProfile] = useState<{
+    balance: number;
+    displayName: string;
+    phoneNumber: string;
+    email: string;
+  } | null>(null);
   const [currentTab, setCurrentTab] = useState<string>('shop');
   const [selectedCategory, setSelectedCategory] = useState<string>('All Products');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -29,55 +58,141 @@ export default function App() {
   const [whatsappOpen, setWhatsappOpen] = useState<boolean>(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [firestoreWarning, setFirestoreWarning] = useState<string | null>(null);
 
-  // Firebase Auth State Listener & Firestore User & Orders Sync
+  const isAdmin = Boolean(user && isAdminEmail(user.email));
+
+  // Auth listener & User Profile sync
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       if (firebaseUser) {
-        // Fetch or initialize user profile & balance in Firestore
-        const userRef = doc(db, 'users', firebaseUser.uid);
-        const userSnap = await getDoc(userRef);
-        if (userSnap.exists()) {
-          const data = userSnap.data();
-          setUserProfile({
-            balance: data.balance ?? 5000,
-            displayName: data.displayName || firebaseUser.displayName || '',
-            phoneNumber: data.phoneNumber || '',
-            email: data.email || firebaseUser.email || ''
-          });
-        } else {
-          // Initialize new user with ৳5,000 real starting balance
-          const initialProfile = {
-            uid: firebaseUser.uid,
-            email: firebaseUser.email || '',
-            displayName: firebaseUser.displayName || 'SubStore Customer',
-            phoneNumber: '01712345678',
-            balance: 5000,
-            createdAt: new Date().toISOString()
-          };
-          await setDoc(userRef, initialProfile);
-          setUserProfile(initialProfile);
+        try {
+          const userRef = doc(db, 'users', firebaseUser.uid);
+          const userSnap = await getDoc(userRef);
+          if (userSnap.exists()) {
+            const data = userSnap.data();
+            setUserProfile({
+              balance: data.balance ?? 5000,
+              displayName: data.displayName || firebaseUser.displayName || '',
+              phoneNumber: data.phoneNumber || '',
+              email: data.email || firebaseUser.email || ''
+            });
+          } else {
+            const initialProfile = {
+              uid: firebaseUser.uid,
+              email: firebaseUser.email || '',
+              displayName: firebaseUser.displayName || 'SubStore Customer',
+              phoneNumber: '01712345678',
+              balance: 5000,
+              createdAt: new Date().toISOString()
+            };
+            await setDoc(userRef, initialProfile);
+            setUserProfile(initialProfile);
+          }
+        } catch (err) {
+          console.error('Error syncing user profile:', err);
         }
-
-        // Real-time listener for user orders
-        const ordersQuery = query(collection(db, 'orders'), where('userId', '==', firebaseUser.uid));
-        const unsubscribeOrders = onSnapshot(ordersQuery, (snapshot) => {
-          const userOrders: Order[] = [];
-          snapshot.forEach((docSnap) => {
-            userOrders.push(docSnap.data() as Order);
-          });
-          setOrders(userOrders);
-        }, (error) => {
-          console.error("Error listening to orders:", error);
-        });
-
-        return () => unsubscribeOrders();
       } else {
         setUserProfile(null);
         setOrders([]);
       }
     });
+    return () => unsubscribe();
+  }, []);
+
+  // Orders real-time sync (Admin sees all orders; Customer sees own orders)
+  useEffect(() => {
+    if (!user) {
+      setOrders([]);
+      return;
+    }
+
+    setFirestoreWarning(null);
+    let fallbackUnsubscribe: (() => void) | null = null;
+
+    if (isAdmin) {
+      const allOrdersRef = collection(db, 'orders');
+      const unsubscribeAll = onSnapshot(
+        allOrdersRef,
+        (snapshot) => {
+          const allOrders: Order[] = [];
+          snapshot.forEach((docSnap) => {
+            allOrders.push(docSnap.data() as Order);
+          });
+          setOrders(sortOrdersNewest(allOrders));
+        },
+        (error) => {
+          console.error('Admin orders listener error:', error);
+          setFirestoreWarning(
+            'Cross-user admin order query was blocked by remote Firestore rules. Showing orders for your signed-in account. Deploy the updated firestore.rules to view all customer orders.'
+          );
+          const ownQuery = query(collection(db, 'orders'), where('userId', '==', user.uid));
+          fallbackUnsubscribe = onSnapshot(
+            ownQuery,
+            (snap) => {
+              const list: Order[] = [];
+              snap.forEach((d) => list.push(d.data() as Order));
+              setOrders(sortOrdersNewest(list));
+            },
+            (err2) => {
+              console.error('Fallback orders listener error:', err2);
+            }
+          );
+        }
+      );
+
+      return () => {
+        unsubscribeAll();
+        if (fallbackUnsubscribe) fallbackUnsubscribe();
+      };
+    }
+
+    const ownOrdersQuery = query(collection(db, 'orders'), where('userId', '==', user.uid));
+    const unsubscribeOwn = onSnapshot(
+      ownOrdersQuery,
+      (snapshot) => {
+        const userOrders: Order[] = [];
+        snapshot.forEach((docSnap) => {
+          userOrders.push(docSnap.data() as Order);
+        });
+        setOrders(sortOrdersNewest(userOrders));
+      },
+      (error) => {
+        console.error('Error listening to user orders:', error);
+      }
+    );
+
+    return () => unsubscribeOwn();
+  }, [user, isAdmin]);
+
+  // Products real-time sync from Firestore merged with base catalog
+  useEffect(() => {
+    const productsRef = collection(db, 'products');
+    const unsubscribe = onSnapshot(
+      productsRef,
+      (snapshot) => {
+        if (snapshot.empty) {
+          setProductsList(PRODUCTS);
+          return;
+        }
+        const remoteMap = new Map<string, Product>();
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as Product & { deleted?: boolean };
+          if (!data.deleted) {
+            remoteMap.set(docSnap.id, data);
+          }
+        });
+        const merged = PRODUCTS.filter((p) => !remoteMap.has(p.id)).concat(
+          Array.from(remoteMap.values())
+        );
+        setProductsList(merged);
+      },
+      () => {
+        setProductsList(PRODUCTS);
+      }
+    );
     return () => unsubscribe();
   }, []);
 
@@ -90,11 +205,12 @@ export default function App() {
   }, [darkMode]);
 
   const handleGoogleLogin = async () => {
+    setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
-      console.error("Google Sign-In Error:", error);
-      alert("Google Sign-In failed or was cancelled.");
+      console.error('Google Sign-In Error:', error);
+      setAuthError('Google Sign-In failed or was cancelled.');
     }
   };
 
@@ -104,15 +220,15 @@ export default function App() {
       setUser(null);
       setUserProfile(null);
     } catch (error) {
-      console.error("Sign Out Error:", error);
+      console.error('Sign Out Error:', error);
     }
   };
 
   const handleAddToCart = (product: Product, quantity = 1) => {
-    setCartItems(prev => {
-      const existing = prev.find(item => item.product.id === product.id);
+    setCartItems((prev) => {
+      const existing = prev.find((item) => item.product.id === product.id);
       if (existing) {
-        return prev.map(item =>
+        return prev.map((item) =>
           item.product.id === product.id
             ? { ...item, quantity: item.quantity + quantity }
             : item
@@ -124,100 +240,125 @@ export default function App() {
   };
 
   const handleBuyNow = (product: Product, quantity = 1) => {
-    setCartItems(prev => {
-      const existing = prev.find(item => item.product.id === product.id);
-      if (existing) {
-        return prev.map(item =>
-          item.product.id === product.id
-            ? { ...item, quantity: item.quantity + quantity }
-            : item
-        );
-      }
-      return [...prev, { product, quantity }];
-    });
-    setCartOpen(true);
+    handleAddToCart(product, quantity);
   };
 
-  const handleWhatsAppOrder = (product: Product) => {
+  const handleWhatsAppOrder = (_product: Product) => {
     setWhatsappOpen(true);
   };
 
   const handleUpdateQuantity = (productId: string, delta: number) => {
-    setCartItems(prev => prev.map(item => {
-      if (item.product.id === productId) {
-        const newQty = item.quantity + delta;
-        return newQty > 0 ? { ...item, quantity: newQty } : null;
-      }
-      return item;
-    }).filter(Boolean) as CartItem[]);
+    setCartItems((prev) =>
+      prev
+        .map((item) => {
+          if (item.product.id === productId) {
+            const newQty = item.quantity + delta;
+            return newQty > 0 ? { ...item, quantity: newQty } : null;
+          }
+          return item;
+        })
+        .filter(Boolean) as CartItem[]
+    );
   };
 
   const handleRemoveItem = (productId: string) => {
-    setCartItems(prev => prev.filter(item => item.product.id !== productId));
+    setCartItems((prev) => prev.filter((item) => item.product.id !== productId));
   };
 
   const handleCheckoutComplete = async (newOrder: Order) => {
-    // Save order to Firestore if user is logged in
-    if (user) {
-      try {
-        await setDoc(doc(db, 'orders', newOrder.id), {
-          ...newOrder,
-          userId: user.uid
-        });
-
-        // Deduct from real user balance in Firestore
-        if (userProfile) {
-          const newBalance = Math.max(0, userProfile.balance - newOrder.totalAmount);
-          await setDoc(doc(db, 'users', user.uid), {
-            ...userProfile,
-            balance: newBalance
-          }, { merge: true });
-          setUserProfile({ ...userProfile, balance: newBalance });
-        }
-      } catch (err) {
-        console.error("Error saving order to Firestore:", err);
-      }
+    if (!user) {
+      throw new Error('Authentication required');
     }
-    setOrders(prev => [newOrder, ...prev]);
+
+    const orderPayload: Order = {
+      ...newOrder,
+      userId: user.uid,
+      status: 'Pending',
+      licenseKeys: []
+    };
+
+    try {
+      await setDoc(doc(db, 'orders', newOrder.id), orderPayload);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `orders/${newOrder.id}`);
+    }
+
+    setOrders((prev) => sortOrdersNewest([orderPayload, ...prev.filter((o) => o.id !== orderPayload.id)]));
     setCartItems([]);
   };
 
-  const isAdmin = user && user.email === 'pannalsallr@gmail.com';
-
-  const handleUpdateOrderStatus = async (orderId: string, newStatus: 'Pending' | 'Processing' | 'Completed') => {
+  const handleUpdateOrderStatus = async (orderId: string, newStatus: Order['status']) => {
     try {
       await setDoc(doc(db, 'orders', orderId), { status: newStatus }, { merge: true });
-      setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o));
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o)));
     } catch (e) {
-      console.error("Error updating order status:", e);
+      console.error('Error updating order status:', e);
     }
   };
 
-  const handleAddProduct = (newProduct: Product) => {
-    setProductsList(prev => [newProduct, ...prev]);
+  const handleDeliverOrder = async (
+    orderId: string,
+    credentials: DeliveredCredential[],
+    status: Order['status']
+  ) => {
+    try {
+      await setDoc(
+        doc(db, 'orders', orderId),
+        {
+          licenseKeys: credentials,
+          status
+        },
+        { merge: true }
+      );
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId ? { ...o, licenseKeys: credentials, status } : o
+        )
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+    }
   };
 
-  const handleEditProduct = (updatedProduct: Product) => {
-    setProductsList(prev => prev.map(p => p.id === updatedProduct.id ? updatedProduct : p));
+  const handleAddProduct = async (newProduct: Product) => {
+    setProductsList((prev) => [newProduct, ...prev]);
+    try {
+      await setDoc(doc(db, 'products', newProduct.id), newProduct);
+    } catch (err) {
+      console.warn('Product saved locally (Firestore sync skipped):', err);
+    }
   };
 
-  const handleDeleteProduct = (productId: string) => {
-    setProductsList(prev => prev.filter(p => p.id !== productId));
+  const handleEditProduct = async (updatedProduct: Product) => {
+    setProductsList((prev) => prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p)));
+    try {
+      await setDoc(doc(db, 'products', updatedProduct.id), updatedProduct, { merge: true });
+    } catch (err) {
+      console.warn('Product updated locally (Firestore sync skipped):', err);
+    }
   };
 
-  const filteredProducts = productsList.filter(prod => {
-    const matchesCategory = selectedCategory === 'All Products' || prod.category === selectedCategory;
-    const matchesSearch = prod.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          prod.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          prod.category.toLowerCase().includes(searchQuery.toLowerCase());
+  const handleDeleteProduct = async (productId: string) => {
+    setProductsList((prev) => prev.filter((p) => p.id !== productId));
+    try {
+      await deleteDoc(doc(db, 'products', productId));
+    } catch (err) {
+      console.warn('Product deleted locally (Firestore sync skipped):', err);
+    }
+  };
+
+  const filteredProducts = productsList.filter((prod) => {
+    const matchesCategory =
+      selectedCategory === 'All Products' || prod.category === selectedCategory;
+    const matchesSearch =
+      prod.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      prod.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      prod.category.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesCategory && matchesSearch;
   });
 
-
-
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors">
-      
       {/* Top Navbar */}
       <Navbar
         cartItems={cartItems}
@@ -232,26 +373,38 @@ export default function App() {
         isAdmin={isAdmin}
       />
 
-      {/* Real Firebase User Status Bar */}
-      <div className="bg-slate-900 text-slate-300 text-xs py-2 px-4 flex items-center justify-between">
+      {/* User Account Status Bar */}
+      <div className="bg-slate-900 text-slate-300 text-xs py-2 px-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-medium text-slate-300">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span>SubStore BD Storefront Online (Instant Delivery)</span>
+          <span>SubStore BD · bKash Personal (01307789447) Verified Delivery</span>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
+          {authError && <span className="text-red-400">{authError}</span>}
           {user ? (
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <span className="text-emerald-400 font-mono">👤 {user.displayName || user.email}</span>
-              <span className="bg-blue-600 text-white px-2.5 py-0.5 rounded-full font-bold">
-                Wallet: ৳{userProfile?.balance?.toLocaleString() || 5000}
-              </span>
-              <button onClick={handleLogout} className="text-red-400 hover:underline ml-2">Sign Out</button>
+            <div className="flex items-center gap-3 text-xs font-semibold">
+              <button
+                onClick={() => setCurrentTab('account')}
+                className="text-emerald-400 hover:text-emerald-300 flex items-center gap-1.5"
+              >
+                <User className="w-3.5 h-3.5" />
+                <span>{user.displayName || user.email}</span>
+              </button>
+              <span className="text-slate-500">·</span>
+              <button
+                onClick={() => setCurrentTab('account')}
+                className="text-blue-400 hover:underline tabular-nums"
+              >
+                My Account ({orders.filter((o) => o.status === 'Completed').length} Active)
+              </button>
+              <button onClick={handleLogout} className="text-red-400 hover:underline ml-1">
+                Sign Out
+              </button>
             </div>
           ) : (
             <button
               onClick={handleGoogleLogin}
-              className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded-lg font-semibold flex items-center gap-1.5 shadow transition-transform hover:scale-105"
+              className="bg-blue-600 hover:bg-blue-500 text-white px-3 py-1 rounded-lg font-semibold flex items-center gap-1.5 shadow transition-colors"
             >
               <LogIn className="w-3.5 h-3.5" />
               <span>Sign In with Google</span>
@@ -263,149 +416,163 @@ export default function App() {
       {/* Main Content Router */}
       <main className="flex-1 pb-20 md:pb-12">
         {currentTab === 'shop' && (
-          <>
-            <div id="product-catalog" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 pt-6">
-              
-              {/* Category Filter Pills */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-                {CATEGORIES.map(cat => (
+          <div id="product-catalog" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 pt-6">
+            {/* Category Filter Controls */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+              {CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`px-5 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                    selectedCategory === cat
+                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
+                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-500'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+
+            {/* Products Grid */}
+            <div className="space-y-6">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+                    {selectedCategory}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Showing {filteredProducts.length} verified digital products delivered to your account after bKash verification
+                  </p>
+                </div>
+              </div>
+
+              {filteredProducts.length === 0 ? (
+                <div className="bg-white dark:bg-slate-900 rounded-3xl p-16 text-center border border-slate-200 dark:border-slate-800 space-y-3">
+                  <p className="text-base font-bold text-slate-700 dark:text-slate-300">
+                    No products found matching your search.
+                  </p>
                   <button
-                    key={cat}
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`px-5 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${selectedCategory === cat ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-500'}`}
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSelectedCategory('All Products');
+                    }}
+                    className="bg-blue-600 text-white text-xs font-semibold px-5 py-2 rounded-xl"
                   >
-                    {cat}
+                    Reset Filters
                   </button>
-                ))}
-              </div>
-
-              {/* Products Grid */}
-              <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                      {selectedCategory}
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Showing {filteredProducts.length} verified digital products with instant automated delivery
-                    </p>
-                  </div>
                 </div>
-
-                {filteredProducts.length === 0 ? (
-                  <div className="bg-white dark:bg-slate-900 rounded-3xl p-16 text-center border border-slate-200 dark:border-slate-800 space-y-3">
-                    <p className="text-base font-bold text-slate-700 dark:text-slate-300">No products found matching your search.</p>
-                    <button
-                      onClick={() => { setSearchQuery(''); setSelectedCategory('All Products'); }}
-                      className="bg-blue-600 text-white text-xs font-semibold px-5 py-2 rounded-xl"
-                    >
-                      Reset Filters
-                    </button>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-                    {filteredProducts.map(product => (
-                      <ProductCard
-                        key={product.id}
-                        product={product}
-                        onAddToCart={handleAddToCart}
-                        onBuyNow={handleBuyNow}
-                        onViewDetails={setSelectedProduct}
-                        onWhatsAppOrder={handleWhatsAppOrder}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Trust Badges Bar */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-6 py-12 border-y border-slate-200 dark:border-slate-800">
-                <div className="flex items-center gap-4 p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                  <div className="w-12 h-12 bg-blue-50 dark:bg-blue-950 text-blue-600 rounded-xl flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm text-slate-900 dark:text-white">100% Genuine</h4>
-                    <p className="text-xs text-slate-500">Official Microsoft & OEM retail licenses</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                  <div className="w-12 h-12 bg-emerald-50 dark:bg-emerald-950 text-emerald-600 rounded-xl flex items-center justify-center shrink-0">
-                    <Zap className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm text-slate-900 dark:text-white">Instant Delivery</h4>
-                    <p className="text-xs text-slate-500">Automated key on screen & email</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                  <div className="w-12 h-12 bg-amber-50 dark:bg-amber-950 text-amber-600 rounded-xl flex items-center justify-center shrink-0">
-                    <Award className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm text-slate-900 dark:text-white">Lifetime Warranty</h4>
-                    <p className="text-xs text-slate-500">Free replacement on activation issues</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                  <div className="w-12 h-12 bg-purple-50 dark:bg-purple-950 text-purple-600 rounded-xl flex items-center justify-center shrink-0">
-                    <Headphones className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h4 className="font-bold text-sm text-slate-900 dark:text-white">24/7 Support</h4>
-                    <p className="text-xs text-slate-500">Real engineers ready on WhatsApp</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Customer Reviews Section */}
-              <div className="space-y-6 pb-8">
-                <div className="text-center space-y-1 max-w-xl mx-auto">
-                  <h3 className="text-2xl font-extrabold text-slate-900 dark:text-white">What Our Customers Say</h3>
-                  <p className="text-xs text-slate-500">Rated 4.9/5 stars by over 10,000+ satisfied customers across Bangladesh</p>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                  {REVIEWS.map(rev => (
-                    <div key={rev.id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl space-y-4 shadow-sm flex flex-col justify-between">
-                      <div className="space-y-3">
-                        <div className="flex items-center gap-1 text-amber-500">
-                          {[...Array(rev.rating)].map((_, i) => (
-                            <Star key={i} className="w-4 h-4 fill-current" />
-                          ))}
-                        </div>
-                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                          "{rev.comment}"
-                        </p>
-                      </div>
-                      <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                        <div>
-                          <div className="font-bold text-slate-900 dark:text-white">{rev.author}</div>
-                          <div className="text-slate-400">{rev.location}</div>
-                        </div>
-                        <span className="text-[10px] bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded text-slate-500">
-                          {rev.date}
-                        </span>
-                      </div>
-                    </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
+                  {filteredProducts.map((product) => (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      onAddToCart={handleAddToCart}
+                      onBuyNow={handleBuyNow}
+                      onViewDetails={setSelectedProduct}
+                      onWhatsAppOrder={handleWhatsAppOrder}
+                    />
                   ))}
                 </div>
+              )}
+            </div>
+
+            {/* Trust Badges Bar */}
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6 py-12 border-y border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-4 p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+                <div className="w-12 h-12 bg-blue-50 dark:bg-blue-950 text-blue-600 rounded-xl flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-sm text-slate-900 dark:text-white">100% Genuine</h4>
+                  <p className="text-xs text-slate-500">Official Microsoft &amp; OEM retail licenses</p>
+                </div>
               </div>
 
+              <div className="flex items-center gap-4 p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+                <div className="w-12 h-12 bg-pink-50 dark:bg-pink-950 text-[#E2136E] rounded-xl flex items-center justify-center shrink-0">
+                  <Zap className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                    bKash Verified Delivery
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    Keys &amp; credentials sent directly to your account
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-4 p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+                <div className="w-12 h-12 bg-amber-50 dark:bg-amber-950 text-amber-600 rounded-xl flex items-center justify-center shrink-0">
+                  <Award className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                    Lifetime Warranty
+                  </h4>
+                  <p className="text-xs text-slate-500">Free replacement on activation issues</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-4 p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
+                <div className="w-12 h-12 bg-purple-50 dark:bg-purple-950 text-purple-600 rounded-xl flex items-center justify-center shrink-0">
+                  <Headphones className="w-6 h-6" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-sm text-slate-900 dark:text-white">24/7 Support</h4>
+                  <p className="text-xs text-slate-500">Real engineers ready on WhatsApp</p>
+                </div>
+              </div>
             </div>
-          </>
+
+            {/* Customer Reviews Section */}
+            <div className="space-y-6 pb-8">
+              <div className="text-center space-y-1 max-w-xl mx-auto">
+                <h3 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+                  What Our Customers Say
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Rated 4.9/5 stars by over 10,000+ satisfied customers across Bangladesh
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                {REVIEWS.map((rev) => (
+                  <div
+                    key={rev.id}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl space-y-4 shadow-sm flex flex-col justify-between"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-1 text-amber-500">
+                        {[...Array(rev.rating)].map((_, i) => (
+                          <Star key={i} className="w-4 h-4 fill-current" />
+                        ))}
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        "{rev.comment}"
+                      </p>
+                    </div>
+                    <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
+                      <div>
+                        <div className="font-bold text-slate-900 dark:text-white">{rev.author}</div>
+                        <div className="text-slate-400">{rev.location}</div>
+                      </div>
+                      <span className="text-[11px] text-slate-500">{rev.date}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
         )}
 
         {currentTab === 'reseller' && (
           <ResellerPortal onOpenWhatsApp={() => setWhatsappOpen(true)} />
         )}
 
-        {currentTab === 'blog' && (
-          <BlogSection />
-        )}
+        {currentTab === 'blog' && <BlogSection />}
 
         {currentTab === 'orders' && (
           <OrdersPortal orders={orders} onShopMore={() => setCurrentTab('shop')} />
@@ -428,9 +595,11 @@ export default function App() {
             orders={orders}
             products={productsList}
             onUpdateOrderStatus={handleUpdateOrderStatus}
+            onDeliverOrder={handleDeliverOrder}
             onAddProduct={handleAddProduct}
             onEditProduct={handleEditProduct}
             onDeleteProduct={handleDeleteProduct}
+            firestoreWarning={firestoreWarning}
           />
         )}
       </main>
@@ -446,38 +615,107 @@ export default function App() {
               <span>SubStore BD</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Bangladesh’s most trusted automated platform for instant digital software licenses, Windows keys, AI subscriptions, and premium accounts.
+              Bangladesh’s trusted platform for genuine digital software licenses, Windows keys, AI subscriptions, and premium accounts.
             </p>
           </div>
 
           <div>
             <h4 className="text-white font-semibold text-sm mb-4">Quick Links</h4>
             <ul className="space-y-2 text-xs">
-              <li><button onClick={() => setCurrentTab('shop')} className="hover:text-white transition-colors">Home Storefront</button></li>
-              <li><button onClick={() => setCurrentTab('reseller')} className="hover:text-white transition-colors">B2B Reseller Portal</button></li>
-              <li><button onClick={() => setCurrentTab('blog')} className="hover:text-white transition-colors">Activation Guides & Blog</button></li>
-              <li><button onClick={() => setCurrentTab('orders')} className="hover:text-white transition-colors">My License Keys</button></li>
+              <li>
+                <button
+                  onClick={() => setCurrentTab('shop')}
+                  className="hover:text-white transition-colors"
+                >
+                  Home Storefront
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => setCurrentTab('reseller')}
+                  className="hover:text-white transition-colors"
+                >
+                  B2B Reseller Portal
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => setCurrentTab('blog')}
+                  className="hover:text-white transition-colors"
+                >
+                  Activation Guides &amp; Blog
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => setCurrentTab('orders')}
+                  className="hover:text-white transition-colors"
+                >
+                  My License Keys
+                </button>
+              </li>
             </ul>
           </div>
 
           <div>
             <h4 className="text-white font-semibold text-sm mb-4">Popular Categories</h4>
             <ul className="space-y-2 text-xs">
-              <li><button onClick={() => { setCurrentTab('shop'); setSelectedCategory('Windows'); }} className="hover:text-white transition-colors">Windows 11 Pro Keys</button></li>
-              <li><button onClick={() => { setCurrentTab('shop'); setSelectedCategory('Microsoft Office'); }} className="hover:text-white transition-colors">Microsoft Office 2021</button></li>
-              <li><button onClick={() => { setCurrentTab('shop'); setSelectedCategory('AI Subscriptions'); }} className="hover:text-white transition-colors">ChatGPT Plus & Gemini</button></li>
-              <li><button onClick={() => { setCurrentTab('shop'); setSelectedCategory('VPN & Security'); }} className="hover:text-white transition-colors">Proton & Nord VPN</button></li>
+              <li>
+                <button
+                  onClick={() => {
+                    setCurrentTab('shop');
+                    setSelectedCategory('Windows');
+                  }}
+                  className="hover:text-white transition-colors"
+                >
+                  Windows 11 Pro Keys
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => {
+                    setCurrentTab('shop');
+                    setSelectedCategory('Microsoft Office');
+                  }}
+                  className="hover:text-white transition-colors"
+                >
+                  Microsoft Office 2021
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => {
+                    setCurrentTab('shop');
+                    setSelectedCategory('AI Subscriptions');
+                  }}
+                  className="hover:text-white transition-colors"
+                >
+                  ChatGPT Plus &amp; Gemini
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => {
+                    setCurrentTab('shop');
+                    setSelectedCategory('VPN & Security');
+                  }}
+                  className="hover:text-white transition-colors"
+                >
+                  Proton &amp; Nord VPN
+                </button>
+              </li>
             </ul>
           </div>
 
           <div>
-            <h4 className="text-white font-semibold text-sm mb-4">Secure Payment Partners</h4>
-            <p className="text-xs text-slate-400 mb-3">Pay safely via bKash, Nagad, Rocket, and Visa/Mastercard.</p>
+            <h4 className="text-white font-semibold text-sm mb-4">Payment Partner</h4>
+            <p className="text-xs text-slate-400 mb-3">
+              Manual bKash Personal Send Money: <strong className="text-white font-mono">01307789447</strong>
+            </p>
             <div className="flex flex-wrap gap-2 text-xs font-bold">
-              <span className="bg-pink-900/40 text-pink-300 px-3 py-1.5 rounded-lg border border-pink-700/50">bKash</span>
-              <span className="bg-orange-900/40 text-orange-300 px-3 py-1.5 rounded-lg border border-orange-700/50">Nagad</span>
-              <span className="bg-purple-900/40 text-purple-300 px-3 py-1.5 rounded-lg border border-purple-700/50">Rocket</span>
-              <span className="bg-blue-900/40 text-blue-300 px-3 py-1.5 rounded-lg border border-blue-700/50">SSLCommerz</span>
+              <span className="bg-[#E2136E]/20 text-pink-300 px-3 py-1.5 rounded-lg border border-[#E2136E]/40">
+                bKash Personal · 01307789447
+              </span>
             </div>
           </div>
         </div>
@@ -485,7 +723,12 @@ export default function App() {
         <div className="max-w-7xl mx-auto pt-8 border-t border-slate-800 text-center text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div>© 2026 SubStore BD. All rights reserved. Govt Verified Authentic Digital Store.</div>
           <div className="flex items-center gap-4">
-            <button onClick={() => setWhatsappOpen(true)} className="hover:text-white transition-colors">24/7 WhatsApp Support</button>
+            <button
+              onClick={() => setWhatsappOpen(true)}
+              className="hover:text-white transition-colors"
+            >
+              24/7 WhatsApp Support
+            </button>
             <span>·</span>
             <span>Privacy Policy</span>
             <span>·</span>
@@ -510,13 +753,12 @@ export default function App() {
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
         onCheckoutComplete={handleCheckoutComplete}
+        user={user}
+        onLogin={handleGoogleLogin}
+        onGoToAccount={() => setCurrentTab('account')}
       />
 
-      <WhatsAppModal
-        isOpen={whatsappOpen}
-        onClose={() => setWhatsappOpen(false)}
-      />
-
+      <WhatsAppModal isOpen={whatsappOpen} onClose={() => setWhatsappOpen(false)} />
     </div>
   );
-};
+}

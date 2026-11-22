@@ -1,3 +1,5 @@
+export type ProductDeliveryFormat = 'key' | 'credentials' | 'note';
+
 export interface Product {
   id: string;
   name: string;
@@ -14,6 +16,7 @@ export interface Product {
   inStock: boolean;
   warranty: string;
   deliveryType: 'Instant Automated' | 'Within 15 Mins' | 'Manual Verification';
+  productType?: ProductDeliveryFormat;
 }
 
 export interface CartItem {
@@ -21,17 +24,33 @@ export interface CartItem {
   quantity: number;
 }
 
+export interface DeliveredCredential {
+  productId?: string;
+  productName: string;
+  deliveryFormat: ProductDeliveryFormat;
+  key: string;
+  accountEmail?: string;
+  accountPassword?: string;
+  note?: string;
+  deliveredAt?: string;
+}
+
 export interface Order {
   id: string;
+  userId?: string;
   date: string;
+  createdAt?: string;
   items: CartItem[];
   totalAmount: number;
   paymentMethod: string;
-  status: 'Completed' | 'Processing' | 'Pending';
+  paymentNumber?: string;
+  senderPhone?: string;
+  trxId?: string;
+  status: 'Completed' | 'Processing' | 'Pending' | 'Rejected';
   customerName: string;
   customerPhone: string;
   customerEmail: string;
-  licenseKeys: { productName: string; key: string }[];
+  licenseKeys: DeliveredCredential[];
 }
 
 export interface BlogPost {

@@ -2,7 +2,7 @@
   "entities": {
     "User": {
       "title": "User",
-      "description": "User profile and balance",
+      "description": "User profile and wallet balance",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
@@ -10,26 +10,56 @@
         "displayName": { "type": "string", "maxLength": 128 },
         "phoneNumber": { "type": "string", "maxLength": 32 },
         "balance": { "type": "number" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["uid", "email", "balance", "createdAt"]
     },
     "Order": {
       "title": "Order",
-      "description": "Customer order and license keys",
+      "description": "Customer order with manual bKash payment proof and admin-delivered license keys or credentials",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 64 },
         "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
         "customerName": { "type": "string", "maxLength": 128 },
         "customerPhone": { "type": "string", "maxLength": 32 },
         "customerEmail": { "type": "string", "maxLength": 256 },
-        "totalAmount": { "type": "number" },
+        "senderPhone": { "type": "string", "maxLength": 32 },
+        "trxId": { "type": "string", "maxLength": 64 },
+        "paymentNumber": { "type": "string", "maxLength": 32 },
         "paymentMethod": { "type": "string", "maxLength": 64 },
-        "status": { "type": "string", "enum": ["Completed", "Processing", "Pending"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["Pending", "Processing", "Completed", "Rejected"] },
+        "items": { "type": "array" },
+        "licenseKeys": { "type": "array" }
       },
-      "required": ["id", "userId", "customerName", "totalAmount", "status", "createdAt"]
+      "required": ["id", "userId", "customerName", "customerPhone", "customerEmail", "totalAmount", "paymentMethod", "status", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Digital product or subscription listing with delivery format",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "price": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "rating": { "type": "number" },
+        "reviewsCount": { "type": "number" },
+        "soldCount": { "type": "number" },
+        "image": { "type": "string", "maxLength": 1024 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "badge": { "type": "string", "maxLength": 64 },
+        "features": { "type": "array" },
+        "inStock": { "type": "boolean" },
+        "warranty": { "type": "string", "maxLength": 128 },
+        "deliveryType": { "type": "string", "maxLength": 64 },
+        "productType": { "type": "string", "enum": ["key", "credentials", "note"] }
+      },
+      "required": ["id", "name", "category", "price", "inStock"]
     }
   },
   "firestore": {
@@ -40,6 +70,10 @@
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
       "description": "Customer orders collection"
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Digital products catalog managed by admin"
     }
   }
 }

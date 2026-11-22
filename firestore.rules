@@ -2,30 +2,136 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
-    }
-    function isSignedIn() {
-      return request.auth != null;
-    }
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
+    // Global Safety Net
     match /{document=**} {
       allow read, write: if false;
     }
 
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'pannalsallr@gmail.com' ||
+        request.auth.token.email == 'mdrabbiislam32180@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'balance', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'phoneNumber', 'balance', 'createdAt'])
+        && data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128
+        && data.email is string && data.email.size() <= 256
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 128))
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 32))
+        && data.balance is number && data.balance >= 0 && data.balance <= 10000000
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'customerName', 'customerPhone', 'customerEmail',
+          'totalAmount', 'paymentMethod', 'status', 'createdAt', 'licenseKeys', 'items'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'date', 'createdAt', 'customerName', 'customerPhone', 'customerEmail',
+          'senderPhone', 'trxId', 'paymentNumber', 'paymentMethod', 'totalAmount',
+          'status', 'items', 'licenseKeys'
+        ])
+        && isValidId(data.id)
+        && data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128
+        && (!('date' in data) || (data.date is string && data.date.size() <= 64))
+        && data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64
+        && data.customerName is string && data.customerName.size() > 0 && data.customerName.size() <= 128
+        && data.customerPhone is string && data.customerPhone.size() > 0 && data.customerPhone.size() <= 32
+        && data.customerEmail is string && data.customerEmail.size() > 0 && data.customerEmail.size() <= 256
+        && (!('senderPhone' in data) || (data.senderPhone is string && data.senderPhone.size() <= 32))
+        && (!('trxId' in data) || (data.trxId is string && data.trxId.size() <= 64))
+        && (!('paymentNumber' in data) || (data.paymentNumber is string && data.paymentNumber.size() <= 32))
+        && data.paymentMethod is string && data.paymentMethod.size() > 0 && data.paymentMethod.size() <= 64
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 10000000
+        && data.status in ['Pending', 'Processing', 'Completed', 'Rejected']
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 50
+        && data.licenseKeys is list && data.licenseKeys.size() <= 50;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'price', 'inStock'])
+        && data.keys().hasOnly([
+          'id', 'name', 'category', 'price', 'originalPrice', 'rating', 'reviewsCount',
+          'soldCount', 'image', 'description', 'badge', 'features', 'inStock',
+          'warranty', 'deliveryType', 'productType'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.category is string && data.category.size() > 0 && data.category.size() <= 80
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0))
+        && (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5))
+        && (!('reviewsCount' in data) || (data.reviewsCount is number && data.reviewsCount >= 0))
+        && (!('soldCount' in data) || (data.soldCount is number && data.soldCount >= 0))
+        && (!('image' in data) || (data.image is string && data.image.size() <= 1024))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 2000))
+        && (!('badge' in data) || (data.badge is string && data.badge.size() <= 64))
+        && (!('features' in data) || (data.features is list && data.features.size() <= 20))
+        && data.inStock is bool
+        && (!('warranty' in data) || (data.warranty is string && data.warranty.size() <= 128))
+        && (!('deliveryType' in data) || (data.deliveryType is string && data.deliveryType.size() <= 64))
+        && (!('productType' in data) || data.productType in ['key', 'credentials', 'note']);
+    }
+
     match /users/{userId} {
-      allow read: if isSignedIn();
-      allow create: if isOwner(userId) && request.resource.data.uid == userId;
-      allow update: if isOwner(userId) && request.resource.data.uid == resource.data.uid;
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(userId) && isOwner(userId) && isValidUser(incoming()) && incoming().uid == request.auth.uid;
+      allow update: if isVerified() && isValidId(userId) && isValidUser(incoming()) && (
+        isAdmin() ||
+        (isOwner(userId) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'email']))
+      );
+      allow delete: if false;
     }
 
     match /orders/{orderId} {
-      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid);
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow update: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(orderId) && (resource.data.userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'Pending'
+        && incoming().licenseKeys.size() == 0;
+      allow update: if isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && isAdmin()
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create, update: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
+      allow delete: if isAdmin() && isValidId(productId);
     }
   }
 }
