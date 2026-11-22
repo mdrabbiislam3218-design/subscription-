@@ -30,6 +30,7 @@ import { BlogSection } from './components/BlogSection';
 import { AccountPortal } from './components/AccountPortal';
 import { AdminPanel } from './components/AdminPanel';
 import { WhatsAppModal } from './components/WhatsAppModal';
+import { StorefrontBanner } from './components/StorefrontBanner';
 import { ShieldCheck, Star, Headphones, Award, Zap, LogIn, User } from 'lucide-react';
 
 function sortOrdersNewest(list: Order[]): Order[] {
@@ -527,6 +528,12 @@ export default function App() {
                 </button>
               ))}
             </div>
+
+            {/* Live Animated Storefront Banner */}
+            <StorefrontBanner
+              onSelectCategory={setSelectedCategory}
+              onOpenWhatsApp={() => setWhatsappOpen(true)}
+            />
 
             {/* Products Grid */}
             <div className="space-y-6">
