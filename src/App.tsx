@@ -34,13 +34,33 @@ import { WhatsAppModal } from './components/WhatsAppModal';
 import { StorefrontBanner } from './components/StorefrontBanner';
 import { BrandLogo } from './components/BrandLogo';
 import { ShieldCheck, Star, Headphones, Award, Zap, LogIn, User } from 'lucide-react';
+import { getOrderTimestampMs } from './utils/dateTime';
 
 function sortOrdersNewest(list: Order[]): Order[] {
-  return [...list].sort((a, b) => {
-    const tA = a.createdAt ? Date.parse(a.createdAt) : 0;
-    const tB = b.createdAt ? Date.parse(b.createdAt) : 0;
-    return tB - tA;
-  });
+  return [...list].sort((a, b) => getOrderTimestampMs(b) - getOrderTimestampMs(a));
+}
+
+function normalizeOrder(docId: string, raw: Record<string, any>): Order {
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : docId,
+    userId: typeof raw.userId === 'string' ? raw.userId : '',
+    date: typeof raw.date === 'string' ? raw.date : '',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
+    items: Array.isArray(raw.items) ? raw.items : [],
+    totalAmount: typeof raw.totalAmount === 'number' ? raw.totalAmount : Number(raw.totalAmount) || 0,
+    paymentMethod: typeof raw.paymentMethod === 'string' && raw.paymentMethod ? raw.paymentMethod : 'bKash Personal',
+    paymentNumber: typeof raw.paymentNumber === 'string' ? raw.paymentNumber : undefined,
+    senderPhone: typeof raw.senderPhone === 'string' ? raw.senderPhone : undefined,
+    trxId: typeof raw.trxId === 'string' ? raw.trxId : undefined,
+    status:
+      raw.status === 'Completed' || raw.status === 'Processing' || raw.status === 'Rejected'
+        ? raw.status
+        : 'Pending',
+    customerName: typeof raw.customerName === 'string' && raw.customerName ? raw.customerName : 'Customer',
+    customerPhone: typeof raw.customerPhone === 'string' ? raw.customerPhone : '',
+    customerEmail: typeof raw.customerEmail === 'string' ? raw.customerEmail : '',
+    licenseKeys: Array.isArray(raw.licenseKeys) ? raw.licenseKeys : []
+  };
 }
 
 function stripUndefined<T>(value: T): T {
@@ -92,8 +112,8 @@ export default function App() {
           } else {
             const initialProfile = {
               uid: firebaseUser.uid,
-              email: firebaseUser.email || '',
-              displayName: firebaseUser.displayName || 'Net Zen Bd Customer',
+              email: (firebaseUser.email || '').slice(0, 256),
+              displayName: (firebaseUser.displayName || 'Net Zen Bd Customer').slice(0, 128),
               phoneNumber: '',
               balance: 0,
               createdAt: new Date().toISOString()
@@ -128,23 +148,25 @@ export default function App() {
       const unsubscribeAll = onSnapshot(
         allOrdersRef,
         (snapshot) => {
+          setFirestoreWarning(null);
           const allOrders: Order[] = [];
           snapshot.forEach((docSnap) => {
-            allOrders.push(docSnap.data() as Order);
+            allOrders.push(normalizeOrder(docSnap.id, docSnap.data()));
           });
           setOrders(sortOrdersNewest(allOrders));
         },
         (error) => {
           console.error('Admin orders listener error:', error);
+          const errCode = (error as { code?: string })?.code || 'permission-denied';
           setFirestoreWarning(
-            'Cross-user admin order query was blocked by remote Firestore rules. Showing orders for your signed-in account. Deploy the updated firestore.rules to view all customer orders.'
+            `Cross-user admin order query blocked (${errCode}) on project main-crawler-wf38q. Currently showing only orders placed by your own signed-in account. Publish the updated firestore.rules in Firebase Console so Admin (${user.email}) can receive all customer orders.`
           );
           const ownQuery = query(collection(db, 'orders'), where('userId', '==', user.uid));
           fallbackUnsubscribe = onSnapshot(
             ownQuery,
             (snap) => {
               const list: Order[] = [];
-              snap.forEach((d) => list.push(d.data() as Order));
+              snap.forEach((d) => list.push(normalizeOrder(d.id, d.data())));
               setOrders(sortOrdersNewest(list));
             },
             (err2) => {
@@ -166,7 +188,7 @@ export default function App() {
       (snapshot) => {
         const userOrders: Order[] = [];
         snapshot.forEach((docSnap) => {
-          userOrders.push(docSnap.data() as Order);
+          userOrders.push(normalizeOrder(docSnap.id, docSnap.data()));
         });
         setOrders(sortOrdersNewest(userOrders));
       },
@@ -301,8 +323,9 @@ export default function App() {
           'Sign-in popup was blocked. Please allow popups or open this link in Chrome/Safari.'
         );
       } else if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
         setAuthError(
-          'This domain is not authorized for Google Sign-In in Firebase Authentication settings.'
+          `Domain "${host}" is not authorized for Google Sign-In in Firebase Console (Authentication > Settings > Authorized domains).`
         );
       } else {
         setAuthError('Google Sign-In failed or was cancelled. Please try again.');
@@ -393,7 +416,7 @@ export default function App() {
       try {
         const snap = await getDoc(doc(db, 'orders', candidateId));
         if (snap.exists()) {
-          const found = snap.data() as Order;
+          const found = normalizeOrder(snap.id, snap.data());
           setOrders((prev) =>
             sortOrdersNewest([found, ...prev.filter((o) => o.id !== found.id)])
           );
@@ -414,21 +437,22 @@ export default function App() {
         const snap = await getDocsFromServer(collection(db, 'orders'));
         const allOrders: Order[] = [];
         snap.forEach((docSnap) => {
-          allOrders.push(docSnap.data() as Order);
+          allOrders.push(normalizeOrder(docSnap.id, docSnap.data()));
         });
         setOrders(sortOrdersNewest(allOrders));
         return { count: allOrders.length, restricted: false };
       } catch (err) {
         console.error('Manual admin orders refresh error:', err);
+        const errCode = (err as { code?: string })?.code || 'permission-denied';
         setFirestoreWarning(
-          'Cross-user admin order query was blocked by remote Firestore rules. Showing orders for your signed-in account. Publish the updated firestore.rules in Firebase Console to view all customer orders.'
+          `Cross-user admin order query blocked (${errCode}) on project main-crawler-wf38q. Currently showing only orders placed by your own signed-in account. Publish the updated firestore.rules in Firebase Console so Admin (${user.email}) can receive all customer orders.`
         );
         try {
           const ownSnap = await getDocsFromServer(
             query(collection(db, 'orders'), where('userId', '==', user.uid))
           );
           const ownList: Order[] = [];
-          ownSnap.forEach((d) => ownList.push(d.data() as Order));
+          ownSnap.forEach((d) => ownList.push(normalizeOrder(d.id, d.data())));
           setOrders(sortOrdersNewest(ownList));
           return { count: ownList.length, restricted: true };
         } catch {
@@ -440,7 +464,7 @@ export default function App() {
       query(collection(db, 'orders'), where('userId', '==', user.uid))
     );
     const list: Order[] = [];
-    ownSnap.forEach((d) => list.push(d.data() as Order));
+    ownSnap.forEach((d) => list.push(normalizeOrder(d.id, d.data())));
     setOrders(sortOrdersNewest(list));
     return { count: list.length, restricted: false };
   };
@@ -450,7 +474,7 @@ export default function App() {
       await setDoc(doc(db, 'orders', orderId), { status: newStatus }, { merge: true });
       setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o)));
     } catch (e) {
-      console.error('Error updating order status:', e);
+      handleFirestoreError(e, OperationType.UPDATE, `orders/${orderId}`);
     }
   };
 

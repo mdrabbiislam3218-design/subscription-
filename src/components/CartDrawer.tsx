@@ -15,6 +15,7 @@ import {
   AlertCircle,
   CheckCircle2
 } from 'lucide-react';
+import { formatDhakaDateTime } from '../utils/dateTime';
 
 export const BKASH_PERSONAL_NUMBER = '01307789447';
 
@@ -122,13 +123,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
     setSubmitting(true);
     try {
-      const nowIso = new Date().toISOString();
+      const now = new Date();
+      const nowIso = now.toISOString();
       const uniqueOrderId =
         'ORD-' + Date.now().toString().slice(-6) + Math.floor(10 + Math.random() * 90);
       const newOrder: Order = {
         id: uniqueOrderId,
         userId: user.uid,
-        date: new Date().toLocaleString(),
+        date: formatDhakaDateTime(now),
         createdAt: nowIso,
         items: cartItems.map((ci) => ({
           product: ci.product,
@@ -153,13 +155,25 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setStep('success');
     } catch (err) {
       console.error('Order submission error:', err);
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      let parsedError = rawMsg;
+      try {
+        const parsed = JSON.parse(rawMsg) as { error?: string };
+        if (parsed?.error) parsedError = parsed.error;
+      } catch {
+        // Not JSON
+      }
+      const lower = parsedError.toLowerCase();
+      if (lower.includes('permission') || lower.includes('permission_denied')) {
         setFormError(
-          'Order could not be saved due to database permissions. Please ensure you are signed in with a verified Google account or contact WhatsApp 01307789447.'
+          `Order could not be saved to Firestore (${parsedError}). Please publish firestore.rules in Firebase Console or contact WhatsApp 01307789447.`
         );
       } else {
-        setFormError('Failed to submit payment. Please check your connection and try again.');
+        setFormError(
+          parsedError
+            ? `Failed to submit order: ${parsedError}`
+            : 'Failed to submit payment. Please check your connection and try again.'
+        );
       }
     } finally {
       setSubmitting(false);
@@ -639,19 +653,38 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   >
                     Back
                   </button>
-                  <button
-                    type="submit"
-                    form="bkash-gateway-form"
-                    disabled={submitting}
-                    className="w-2/3 bg-gradient-to-r from-[#E2136E] to-[#C40E5D] hover:opacity-95 disabled:opacity-60 text-white font-bold py-3.5 rounded-xl text-sm shadow-lg shadow-pink-500/25 transition-all flex items-center justify-center gap-2"
-                  >
-                    <Lock className="w-4 h-4" />
-                    <span>
-                      {submitting
-                        ? 'Submitting Payment...'
-                        : `Confirm Payment · ৳${total.toLocaleString()}`}
-                    </span>
-                  </button>
+                  {!user ? (
+                    <button
+                      type="button"
+                      disabled={signingIn}
+                      onClick={async () => {
+                        setSigningIn(true);
+                        try {
+                          await onLogin();
+                        } finally {
+                          setSigningIn(false);
+                        }
+                      }}
+                      className="w-2/3 bg-slate-900 dark:bg-blue-600 hover:opacity-95 disabled:opacity-60 text-white font-bold py-3.5 rounded-xl text-sm shadow-lg transition-all flex items-center justify-center gap-2"
+                    >
+                      <LogIn className="w-4 h-4" />
+                      <span>{signingIn ? 'Signing In...' : 'Sign In First to Confirm'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      form="bkash-gateway-form"
+                      disabled={submitting}
+                      className="w-2/3 bg-gradient-to-r from-[#E2136E] to-[#C40E5D] hover:opacity-95 disabled:opacity-60 text-white font-bold py-3.5 rounded-xl text-sm shadow-lg shadow-pink-500/25 transition-all flex items-center justify-center gap-2"
+                    >
+                      <Lock className="w-4 h-4" />
+                      <span>
+                        {submitting
+                          ? 'Submitting Payment...'
+                          : `Confirm Payment · ৳${total.toLocaleString()}`}
+                      </span>
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#E2136E]" />

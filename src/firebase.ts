@@ -28,7 +28,7 @@ export const ADMIN_EMAILS = ['pannalsallr@gmail.com', 'mdrabbiislam32180@gmail.c
 
 export function isAdminEmail(email?: string | null): boolean {
   if (!email) return false;
-  return ADMIN_EMAILS.includes(email.toLowerCase());
+  return ADMIN_EMAILS.includes(email.trim().toLowerCase());
 }
 
 export enum OperationType {

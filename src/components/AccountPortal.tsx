@@ -18,6 +18,7 @@ import {
   Eye,
   EyeOff
 } from 'lucide-react';
+import { formatOrderDateTime } from '../utils/dateTime';
 
 interface AccountPortalProps {
   user: any;
@@ -279,7 +280,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
                         </>
                       )}
                     </div>
-                    <span>{order.date}</span>
+                    <span>{formatOrderDateTime(order)}</span>
                   </div>
 
                   {order.status === 'Completed' && order.licenseKeys && order.licenseKeys.length > 0 ? (
@@ -430,7 +431,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
                     {getStatusBadge(order.status)}
                   </div>
                   <div className="text-xs text-slate-500">
-                    {order.paymentMethod} · TrxID: <span className="font-mono">{order.trxId || 'N/A'}</span> · {order.date}
+                    {order.paymentMethod} · TrxID: <span className="font-mono">{order.trxId || 'N/A'}</span> · {formatOrderDateTime(order)}
                   </div>
                 </div>
 

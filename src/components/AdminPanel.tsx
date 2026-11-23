@@ -28,6 +28,11 @@ import {
 } from 'lucide-react';
 import { isAdminEmail } from '../firebase';
 import { OrderPerformanceChart } from './OrderPerformanceChart';
+import { formatOrderDateTime } from '../utils/dateTime';
+import firestoreRulesText from '../../firestore.rules?raw';
+
+const FIREBASE_RULES_CONSOLE_URL =
+  'https://console.firebase.google.com/project/main-crawler-wf38q/firestore/databases/ai-studio-substorebddigita-c3d4c19d-6ff2-4987-9ed4-e401b1c82907/rules';
 
 export interface AdminUserRecord {
   uid: string;
@@ -143,6 +148,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [balanceInputs, setBalanceInputs] = useState<Record<string, string>>({});
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
+  const [copiedRules, setCopiedRules] = useState<boolean>(false);
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // New/Edit Product Form State
@@ -160,12 +166,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const isAdmin = Boolean(user && isAdminEmail(user.email));
 
-  // Initialize delivery drafts for incoming orders
+  // Initialize and keep delivery drafts synced for incoming/updated orders
   useEffect(() => {
     setDrafts((prev) => {
       const next = { ...prev };
       for (const order of orders) {
-        if (!next[order.id]) {
+        const existingDraft = next[order.id];
+        const hasRemoteDelivery = Boolean(order.licenseKeys && order.licenseKeys.length > 0);
+        const draftIsBlank =
+          !existingDraft ||
+          existingDraft.every(
+            (d) => !d.key.trim() && !d.accountEmail.trim() && !d.accountPassword.trim()
+          );
+        if (!existingDraft || (editingDeliveryOrderId !== order.id && hasRemoteDelivery && draftIsBlank)) {
           const items = order.items || [];
           next[order.id] = items.map((item, idx) => {
             const existingDelivered = order.licenseKeys?.[idx];
@@ -184,7 +197,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       }
       return next;
     });
-  }, [orders, products]);
+  }, [orders, products, editingDeliveryOrderId]);
+
+  const activeTrackedOrder = trackedOrder
+    ? orders.find((o) => o.id === trackedOrder.id) || trackedOrder
+    : null;
 
   if (!isAdmin) {
     return (
@@ -529,11 +546,74 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       </div>
 
-      {/* Firestore Warning if any */}
+      {/* Firestore Warning if cross-user admin reads are blocked by remote rules */}
       {firestoreWarning && (
-        <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-          <span>{firestoreWarning}</span>
+        <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border-2 border-amber-300 dark:border-amber-700 text-xs text-amber-950 dark:text-amber-100 space-y-3 shadow-sm">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="font-extrabold text-sm">
+                অন্য অ্যাকাউন্টের অর্ডার দেখতে Firebase Firestore Rules Publish করতে হবে
+              </div>
+              <p className="text-amber-900 dark:text-amber-200 leading-relaxed">
+                {firestoreWarning}
+              </p>
+              <p className="text-amber-800 dark:text-amber-300 leading-relaxed">
+                ১) নিচের <strong>Copy Firestore Rules</strong> বাটনে ক্লিক করুন → ২) <strong>Open Firebase Rules Console</strong> খুলে সব মুছে পেস্ট করে <strong>Publish</strong> দিন → ৩) এরপর <strong>Sync Orders</strong> চাপুন।
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pl-7">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(firestoreRulesText);
+                setCopiedRules(true);
+                setTimeout(() => setCopiedRules(false), 2500);
+              }}
+              className="bg-amber-600 hover:bg-amber-700 text-white font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 transition-colors shadow-xs"
+            >
+              {copiedRules ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedRules ? 'Rules Copied!' : 'Copy Firestore Rules'}</span>
+            </button>
+
+            <a
+              href={FIREBASE_RULES_CONSOLE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity"
+            >
+              <span>Open Firebase Rules Console</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </a>
+
+            {onRefreshOrders && (
+              <button
+                type="button"
+                disabled={refreshingOrders}
+                onClick={async () => {
+                  setRefreshingOrders(true);
+                  setStatusBanner(null);
+                  try {
+                    const res = await onRefreshOrders();
+                    setStatusBanner({
+                      type: res.restricted ? 'error' : 'success',
+                      text: res.restricted
+                        ? `Still blocked by remote Firestore rules (${res.count} own-account orders). Make sure you clicked Publish in Firebase Rules Console.`
+                        : `Synced ${res.count} live orders across all customer accounts!`
+                    });
+                  } finally {
+                    setRefreshingOrders(false);
+                  }
+                }}
+                className="bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 hover:bg-amber-100/60 dark:hover:bg-slate-700 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingOrders ? 'animate-spin' : ''}`} />
+                <span>{refreshingOrders ? 'Checking...' : 'Re-check Sync Orders'}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -618,33 +698,35 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </div>
         )}
 
-        {trackedOrder && (
+        {activeTrackedOrder && (
           <div className="p-5 rounded-2xl bg-blue-50/60 dark:bg-slate-800/70 border border-blue-200 dark:border-slate-700 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-blue-200/60 dark:border-slate-700">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="font-mono font-extrabold text-base text-slate-900 dark:text-white">
-                    {trackedOrder.id}
+                    {activeTrackedOrder.id}
                   </span>
                   <span className="text-slate-400">·</span>
                   <span
                     className={`text-xs font-bold ${
-                      trackedOrder.status === 'Completed'
+                      activeTrackedOrder.status === 'Completed'
                         ? 'text-emerald-600 dark:text-emerald-400'
-                        : trackedOrder.status === 'Rejected'
+                        : activeTrackedOrder.status === 'Rejected'
                           ? 'text-red-600 dark:text-red-400'
-                          : trackedOrder.status === 'Processing'
+                          : activeTrackedOrder.status === 'Processing'
                             ? 'text-blue-600 dark:text-blue-400'
                             : 'text-amber-600 dark:text-amber-400'
                     }`}
                   >
-                    {trackedOrder.status}
+                    {activeTrackedOrder.status}
                   </span>
                   <span className="text-slate-400">·</span>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">{trackedOrder.date}</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {formatOrderDateTime(activeTrackedOrder)}
+                  </span>
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-300">
-                  Customer: <strong>{trackedOrder.customerName}</strong> · {trackedOrder.customerPhone} · {trackedOrder.customerEmail}
+                  Customer: <strong>{activeTrackedOrder.customerName}</strong> · {activeTrackedOrder.customerPhone} · {activeTrackedOrder.customerEmail}
                 </div>
               </div>
 
@@ -652,7 +734,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div className="text-left sm:text-right">
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">Total</div>
                   <div className="text-lg font-extrabold text-[#E2136E] dark:text-pink-400 tabular-nums">
-                    ৳{trackedOrder.totalAmount.toLocaleString()}
+                    ৳{activeTrackedOrder.totalAmount.toLocaleString()}
                   </div>
                 </div>
                 <button
@@ -660,7 +742,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   onClick={() => {
                     setActiveTab('orders');
                     setOrderFilter('All');
-                    setOrderSearch(trackedOrder.id);
+                    setOrderSearch(activeTrackedOrder.id);
                   }}
                   className="bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
@@ -674,26 +756,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
               {[
                 { label: '1. Order Placed', done: true },
-                { label: `2. TrxID (${trackedOrder.trxId || 'N/A'})`, done: Boolean(trackedOrder.trxId) },
+                { label: `2. TrxID (${activeTrackedOrder.trxId || 'N/A'})`, done: Boolean(activeTrackedOrder.trxId) },
                 {
                   label: '3. Admin Review',
                   done:
-                    trackedOrder.status === 'Processing' ||
-                    trackedOrder.status === 'Completed' ||
-                    trackedOrder.status === 'Rejected'
+                    activeTrackedOrder.status === 'Processing' ||
+                    activeTrackedOrder.status === 'Completed' ||
+                    activeTrackedOrder.status === 'Rejected'
                 },
                 {
                   label:
-                    trackedOrder.status === 'Rejected'
+                    activeTrackedOrder.status === 'Rejected'
                       ? '4. Payment Rejected'
                       : '4. Keys / Account Sent',
-                  done: trackedOrder.status === 'Completed'
+                  done: activeTrackedOrder.status === 'Completed'
                 }
               ].map((st, idx) => (
                 <div
                   key={idx}
                   className={`px-3 py-2 rounded-xl border font-semibold truncate ${
-                    trackedOrder.status === 'Rejected' && idx === 3
+                    activeTrackedOrder.status === 'Rejected' && idx === 3
                       ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
                       : st.done
                         ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
@@ -709,19 +791,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <div>
                 Items:{' '}
                 <strong>
-                  {(trackedOrder.items || [])
+                  {(activeTrackedOrder.items || [])
                     .map((i) => `${i.product?.name} × ${i.quantity}`)
                     .join(', ')}
                 </strong>
               </div>
-              {trackedOrder.trxId && (
+              {activeTrackedOrder.trxId && (
                 <button
                   type="button"
-                  onClick={() => handleCopyTrx(trackedOrder.trxId!)}
+                  onClick={() => handleCopyTrx(activeTrackedOrder.trxId!)}
                   className="inline-flex items-center gap-1.5 font-mono font-bold text-[#E2136E] dark:text-pink-400 hover:underline"
                 >
-                  <span>Copy TrxID: {trackedOrder.trxId}</span>
-                  {copiedTrxId === trackedOrder.trxId ? (
+                  <span>Copy TrxID: {activeTrackedOrder.trxId}</span>
+                  {copiedTrxId === activeTrackedOrder.trxId ? (
                     <Check className="w-3.5 h-3.5 text-emerald-600" />
                   ) : (
                     <Copy className="w-3.5 h-3.5" />
@@ -935,7 +1017,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             {order.status === 'Rejected' && <XCircle className="w-3.5 h-3.5" />}
                             <span>{order.status}</span>
                           </span>
-                          <span className="text-xs text-slate-400">· {order.date}</span>
+                          <span className="text-xs text-slate-400">· {formatOrderDateTime(order)}</span>
                         </div>
                         <div className="text-xs text-slate-600 dark:text-slate-400">
                           Customer: <strong className="text-slate-900 dark:text-white">{order.customerName}</strong> ·{' '}
@@ -1233,7 +1315,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             {order.status !== 'Processing' && (
                               <button
                                 type="button"
-                                onClick={() => onUpdateOrderStatus(order.id, 'Processing')}
+                                onClick={async () => {
+                                  setStatusBanner(null);
+                                  try {
+                                    await onUpdateOrderStatus(order.id, 'Processing');
+                                    setStatusBanner({
+                                      type: 'success',
+                                      text: `Order ${order.id} marked as Processing.`
+                                    });
+                                  } catch {
+                                    setStatusBanner({
+                                      type: 'error',
+                                      text: `Could not update status for ${order.id}. Check Firestore permissions.`
+                                    });
+                                  }
+                                }}
                                 className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100"
                               >
                                 Mark Processing
@@ -1242,7 +1338,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             {order.status !== 'Rejected' && (
                               <button
                                 type="button"
-                                onClick={() => onUpdateOrderStatus(order.id, 'Rejected')}
+                                onClick={async () => {
+                                  setStatusBanner(null);
+                                  try {
+                                    await onUpdateOrderStatus(order.id, 'Rejected');
+                                    setStatusBanner({
+                                      type: 'success',
+                                      text: `Order ${order.id} marked as Rejected.`
+                                    });
+                                  } catch {
+                                    setStatusBanner({
+                                      type: 'error',
+                                      text: `Could not reject ${order.id}. Check Firestore permissions.`
+                                    });
+                                  }
+                                }}
                                 className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900 hover:bg-red-100"
                               >
                                 Reject Payment

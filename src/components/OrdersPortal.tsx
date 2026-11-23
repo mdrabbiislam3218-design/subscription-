@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff
 } from 'lucide-react';
+import { formatOrderDateTime } from '../utils/dateTime';
 
 interface OrdersPortalProps {
   orders: Order[];
@@ -122,7 +123,7 @@ export const OrdersPortal: React.FC<OrdersPortalProps> = ({ orders, onShopMore }
                     {renderStatus(order.status)}
                   </div>
                   <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                    <span>{order.date}</span>
+                    <span>{formatOrderDateTime(order)}</span>
                     <span>·</span>
                     <span>{order.paymentMethod}</span>
                     {order.trxId && (

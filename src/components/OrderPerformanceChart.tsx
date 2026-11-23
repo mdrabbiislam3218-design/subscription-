@@ -14,6 +14,7 @@ import {
 } from 'recharts';
 import { Order } from '../types';
 import { BarChart3, TrendingUp, ArrowRight } from 'lucide-react';
+import { getDhakaDateKey, getDhakaDayRange, parseOrderDate } from '../utils/dateTime';
 
 interface OrderPerformanceChartProps {
   orders: Order[];
@@ -33,25 +34,6 @@ interface DailyOrderMetric {
   rejectedOrders: number;
   revenue: number;
   completedRevenue: number;
-}
-
-function getLocalDateKey(dateObj: Date): string {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function parseOrderDate(order: Order): Date | null {
-  if (order.createdAt) {
-    const parsed = Date.parse(order.createdAt);
-    if (!Number.isNaN(parsed)) return new Date(parsed);
-  }
-  if (order.date) {
-    const parsed = Date.parse(order.date);
-    if (!Number.isNaN(parsed)) return new Date(parsed);
-  }
-  return null;
 }
 
 interface CustomTooltipProps {
@@ -114,26 +96,16 @@ export const OrderPerformanceChart: React.FC<OrderPerformanceChartProps> = ({
   const daysCount = range === '7d' ? 7 : range === '14d' ? 14 : 30;
 
   const { dailyData, windowOrders, windowRevenue, peakDay, avgDailyOrders } = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
+    const dayRange = getDhakaDayRange(daysCount);
     const buckets = new Map<string, DailyOrderMetric>();
     const orderedKeys: string[] = [];
 
-    for (let i = daysCount - 1; i >= 0; i--) {
-      const d = new Date(today);
-      d.setDate(today.getDate() - i);
-      const key = getLocalDateKey(d);
-      orderedKeys.push(key);
-      buckets.set(key, {
-        dateKey: key,
-        label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        fullDate: d.toLocaleDateString('en-US', {
-          weekday: 'short',
-          month: 'short',
-          day: 'numeric',
-          year: 'numeric'
-        }),
+    for (const dayInfo of dayRange) {
+      orderedKeys.push(dayInfo.dateKey);
+      buckets.set(dayInfo.dateKey, {
+        dateKey: dayInfo.dateKey,
+        label: dayInfo.label,
+        fullDate: dayInfo.fullDate,
         totalOrders: 0,
         completedOrders: 0,
         pendingOrders: 0,
@@ -146,7 +118,7 @@ export const OrderPerformanceChart: React.FC<OrderPerformanceChartProps> = ({
     for (const order of orders) {
       const parsed = parseOrderDate(order);
       if (!parsed) continue;
-      const key = getLocalDateKey(parsed);
+      const key = getDhakaDateKey(parsed);
       const bucket = buckets.get(key);
       if (!bucket) continue;
 
