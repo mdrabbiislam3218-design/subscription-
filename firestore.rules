@@ -28,8 +28,10 @@ service cloud.firestore {
     }
     function isAdmin() {
       return isVerified() && (
-        request.auth.token.email == 'pannalsallr@gmail.com' ||
-        request.auth.token.email == 'mdrabbiislam32180@gmail.com' ||
+        (request.auth.token.email != null && (
+          request.auth.token.email.lower() == 'pannalsallr@gmail.com' ||
+          request.auth.token.email.lower() == 'mdrabbiislam32180@gmail.com'
+        )) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -69,7 +71,7 @@ service cloud.firestore {
         && data.paymentMethod is string && data.paymentMethod.size() > 0 && data.paymentMethod.size() <= 64
         && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 10000000
         && data.status in ['Pending', 'Processing', 'Completed', 'Rejected']
-        && data.items is list && data.items.size() > 0 && data.items.size() <= 50
+        && data.items is list && data.items.size() > 0 && data.items.size() <= 50 && data.items[0] is map
         && data.licenseKeys is list && data.licenseKeys.size() <= 50;
     }
 
@@ -101,13 +103,13 @@ service cloud.firestore {
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isVerified()
+      allow create: if isSignedIn()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUser(incoming())
         && incoming().uid == request.auth.uid
         && (incoming().balance == 0 || isAdmin());
-      allow update: if isVerified() && isValidId(userId) && isValidUser(incoming()) && (
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
         isAdmin() ||
         (isOwner(userId) && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt && incoming().balance == existing().balance && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'email']))
       );
@@ -117,7 +119,7 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow get: if isSignedIn() && isValidId(orderId) && (resource.data.userId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
-      allow create: if isVerified()
+      allow create: if isSignedIn()
         && isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().userId == request.auth.uid

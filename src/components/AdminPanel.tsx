@@ -20,7 +20,11 @@ import {
   XCircle,
   Users,
   Wallet,
-  BarChart3
+  BarChart3,
+  Search,
+  X,
+  ArrowRight,
+  RefreshCw
 } from 'lucide-react';
 import { isAdminEmail } from '../firebase';
 import { OrderPerformanceChart } from './OrderPerformanceChart';
@@ -49,6 +53,8 @@ interface AdminPanelProps {
   onAddProduct: (product: Product) => Promise<void> | void;
   onEditProduct: (product: Product) => Promise<void> | void;
   onDeleteProduct: (productId: string) => Promise<void> | void;
+  onLookupOrderById?: (orderId: string) => Promise<Order | null>;
+  onRefreshOrders?: () => Promise<{ count: number; restricted: boolean }>;
   firestoreWarning?: string | null;
 }
 
@@ -118,11 +124,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onAddProduct,
   onEditProduct,
   onDeleteProduct,
+  onLookupOrderById,
+  onRefreshOrders,
   firestoreWarning
 }) => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'users' | 'products' | 'add-product'>('dashboard');
   const [orderFilter, setOrderFilter] = useState<'All' | Order['status']>('All');
   const [orderSearch, setOrderSearch] = useState<string>('');
+  const [trackQuery, setTrackQuery] = useState<string>('');
+  const [trackedOrder, setTrackedOrder] = useState<Order | null>(null);
+  const [trackingLoading, setTrackingLoading] = useState<boolean>(false);
+  const [trackNotFound, setTrackNotFound] = useState<boolean>(false);
+  const [refreshingOrders, setRefreshingOrders] = useState<boolean>(false);
   const [drafts, setDrafts] = useState<Record<string, DraftItemCredential[]>>({});
   const [editingDeliveryOrderId, setEditingDeliveryOrderId] = useState<string | null>(null);
   const [copiedTrxId, setCopiedTrxId] = useState<string | null>(null);
@@ -198,17 +211,65 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const filteredOrders = orders.filter((o) => {
     const matchesStatus = orderFilter === 'All' || o.status === orderFilter;
-    const q = orderSearch.trim().toLowerCase();
+    const q = orderSearch.trim().replace(/^#/, '').toLowerCase();
     if (!q) return matchesStatus;
     return (
       matchesStatus &&
       ((o.id || '').toLowerCase().includes(q) ||
         (o.trxId || '').toLowerCase().includes(q) ||
         (o.senderPhone || '').toLowerCase().includes(q) ||
+        (o.customerPhone || '').toLowerCase().includes(q) ||
         (o.customerName || '').toLowerCase().includes(q) ||
-        (o.customerEmail || '').toLowerCase().includes(q))
+        (o.customerEmail || '').toLowerCase().includes(q) ||
+        (o.items || []).some((it) => (it.product?.name || '').toLowerCase().includes(q)))
     );
   });
+
+  const handleTrackOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = trackQuery.trim().replace(/^#/, '');
+    if (!raw) {
+      setTrackedOrder(null);
+      setTrackNotFound(false);
+      return;
+    }
+
+    const q = raw.toLowerCase();
+    const localMatch =
+      orders.find((o) => (o.id || '').toLowerCase() === q) ||
+      orders.find((o) => (o.id || '').toLowerCase() === `ord-${q}`) ||
+      orders.find((o) => (o.trxId || '').toLowerCase() === q) ||
+      orders.find(
+        (o) =>
+          (o.id || '').toLowerCase().includes(q) ||
+          (o.trxId || '').toLowerCase().includes(q) ||
+          (o.customerPhone || '').toLowerCase().includes(q) ||
+          (o.senderPhone || '').toLowerCase().includes(q)
+      );
+
+    if (localMatch) {
+      setTrackedOrder(localMatch);
+      setTrackNotFound(false);
+      return;
+    }
+
+    if (onLookupOrderById) {
+      setTrackingLoading(true);
+      try {
+        const remoteMatch = await onLookupOrderById(raw);
+        if (remoteMatch) {
+          setTrackedOrder(remoteMatch);
+          setTrackNotFound(false);
+          return;
+        }
+      } finally {
+        setTrackingLoading(false);
+      }
+    }
+
+    setTrackedOrder(null);
+    setTrackNotFound(true);
+  };
 
   const updateDraftItem = (
     orderId: string,
@@ -429,6 +490,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <div className="bg-white/10 px-3.5 py-2 rounded-xl font-mono text-slate-200">
             {user.email}
           </div>
+          {onRefreshOrders && (
+            <button
+              type="button"
+              disabled={refreshingOrders}
+              onClick={async () => {
+                setRefreshingOrders(true);
+                setStatusBanner(null);
+                try {
+                  const res = await onRefreshOrders();
+                  setStatusBanner({
+                    type: res.restricted ? 'error' : 'success',
+                    text: res.restricted
+                      ? `Synced ${res.count} own-account orders (remote Firestore rules blocked cross-user admin list).`
+                      : `Synced ${res.count} live orders from Firestore.`
+                  });
+                } finally {
+                  setRefreshingOrders(false);
+                }
+              }}
+              className="bg-white/15 hover:bg-white/25 disabled:opacity-60 text-white font-bold px-3.5 py-2 rounded-xl transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshingOrders ? 'animate-spin' : ''}`} />
+              <span>{refreshingOrders ? 'Syncing...' : 'Sync Orders'}</span>
+            </button>
+          )}
           {pendingCount > 0 && (
             <button
               onClick={() => {
@@ -469,6 +555,183 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </button>
         </div>
       )}
+
+      {/* Order Number Tracking & Instant Lookup Bar */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Search className="w-4 h-4 text-blue-600" />
+              <span>Track Order by Order Number</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Enter an Order ID (e.g. <span className="font-mono font-semibold">ORD-123456</span>), bKash TrxID, or customer phone number to track status &amp; open delivery.
+            </p>
+          </div>
+
+          <form onSubmit={handleTrackOrder} className="flex items-center gap-2 w-full md:w-auto">
+            <div className="relative flex-1 md:w-72">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <input
+                type="text"
+                value={trackQuery}
+                onChange={(e) => {
+                  setTrackQuery(e.target.value);
+                  if (!e.target.value.trim()) {
+                    setTrackedOrder(null);
+                    setTrackNotFound(false);
+                  }
+                }}
+                placeholder="Order Number (ORD-...) or TrxID"
+                className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white pl-10 pr-8 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono font-semibold outline-none focus:border-blue-500"
+              />
+              {trackQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrackQuery('');
+                    setTrackedOrder(null);
+                    setTrackNotFound(false);
+                  }}
+                  aria-label="Clear order tracking query"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={trackingLoading}
+              className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+            >
+              {trackingLoading ? 'Checking...' : 'Track Order'}
+            </button>
+          </form>
+        </div>
+
+        {trackNotFound && (
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-3">
+            <span>
+              No order found matching <strong className="font-mono">{trackQuery}</strong>. Double-check the Order ID or bKash TrxID.
+            </span>
+          </div>
+        )}
+
+        {trackedOrder && (
+          <div className="p-5 rounded-2xl bg-blue-50/60 dark:bg-slate-800/70 border border-blue-200 dark:border-slate-700 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-blue-200/60 dark:border-slate-700">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="font-mono font-extrabold text-base text-slate-900 dark:text-white">
+                    {trackedOrder.id}
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span
+                    className={`text-xs font-bold ${
+                      trackedOrder.status === 'Completed'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : trackedOrder.status === 'Rejected'
+                          ? 'text-red-600 dark:text-red-400'
+                          : trackedOrder.status === 'Processing'
+                            ? 'text-blue-600 dark:text-blue-400'
+                            : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {trackedOrder.status}
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">{trackedOrder.date}</span>
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  Customer: <strong>{trackedOrder.customerName}</strong> · {trackedOrder.customerPhone} · {trackedOrder.customerEmail}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="text-left sm:text-right">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Total</div>
+                  <div className="text-lg font-extrabold text-[#E2136E] dark:text-pink-400 tabular-nums">
+                    ৳{trackedOrder.totalAmount.toLocaleString()}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('orders');
+                    setOrderFilter('All');
+                    setOrderSearch(trackedOrder.id);
+                  }}
+                  className="bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <span>Open in Orders</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* 4-Step Live Status Pipeline */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              {[
+                { label: '1. Order Placed', done: true },
+                { label: `2. TrxID (${trackedOrder.trxId || 'N/A'})`, done: Boolean(trackedOrder.trxId) },
+                {
+                  label: '3. Admin Review',
+                  done:
+                    trackedOrder.status === 'Processing' ||
+                    trackedOrder.status === 'Completed' ||
+                    trackedOrder.status === 'Rejected'
+                },
+                {
+                  label:
+                    trackedOrder.status === 'Rejected'
+                      ? '4. Payment Rejected'
+                      : '4. Keys / Account Sent',
+                  done: trackedOrder.status === 'Completed'
+                }
+              ].map((st, idx) => (
+                <div
+                  key={idx}
+                  className={`px-3 py-2 rounded-xl border font-semibold truncate ${
+                    trackedOrder.status === 'Rejected' && idx === 3
+                      ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900 text-red-700 dark:text-red-300'
+                      : st.done
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {st.label}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <div>
+                Items:{' '}
+                <strong>
+                  {(trackedOrder.items || [])
+                    .map((i) => `${i.product?.name} × ${i.quantity}`)
+                    .join(', ')}
+                </strong>
+              </div>
+              {trackedOrder.trxId && (
+                <button
+                  type="button"
+                  onClick={() => handleCopyTrx(trackedOrder.trxId!)}
+                  className="inline-flex items-center gap-1.5 font-mono font-bold text-[#E2136E] dark:text-pink-400 hover:underline"
+                >
+                  <span>Copy TrxID: {trackedOrder.trxId}</span>
+                  {copiedTrxId === trackedOrder.trxId ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Admin Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-2">
@@ -595,13 +858,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <input
-                type="text"
-                value={orderSearch}
-                onChange={(e) => setOrderSearch(e.target.value)}
-                placeholder="Search TranID, Order ID, Email..."
-                className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-blue-500 min-w-[220px]"
-              />
+              <div className="relative">
+                <input
+                  type="text"
+                  value={orderSearch}
+                  onChange={(e) => setOrderSearch(e.target.value)}
+                  placeholder="Order ID, TrxID, Phone, Email..."
+                  className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white pl-3.5 pr-8 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-blue-500 min-w-[230px] w-full"
+                />
+                {orderSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setOrderSearch('')}
+                    aria-label="Clear orders filter"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
               <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl overflow-x-auto">
                 {(['All', 'Pending', 'Processing', 'Completed', 'Rejected'] as const).map((status) => (
                   <button

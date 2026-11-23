@@ -26,6 +26,7 @@ interface CartDrawerProps {
   onRemoveItem: (productId: string) => void;
   onCheckoutComplete: (order: Order) => Promise<void> | void;
   user: any;
+  authError?: string | null;
   onLogin: () => Promise<void> | void;
   onGoToAccount: () => void;
 }
@@ -38,6 +39,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   onRemoveItem,
   onCheckoutComplete,
   user,
+  authError,
   onLogin,
   onGoToAccount
 }) => {
@@ -51,6 +53,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [copiedAmount, setCopiedAmount] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
 
   useEffect(() => {
@@ -101,11 +104,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
 
-    const cleanName = name.trim();
-    const cleanPhone = phone.trim();
-    const cleanEmail = email.trim();
-    const cleanSender = senderPhone.trim() || cleanPhone;
-    const cleanTrx = trxId.trim().toUpperCase();
+    const cleanName = name.trim().slice(0, 128);
+    const cleanPhone = phone.trim().slice(0, 32);
+    const cleanEmail = email.trim().slice(0, 256);
+    const cleanSender = (senderPhone.trim() || cleanPhone).slice(0, 32);
+    const cleanTrx = trxId.trim().toUpperCase().slice(0, 32);
 
     if (!cleanName || !cleanPhone || !cleanEmail) {
       setFormError('Please fill in your full name, contact phone, and email address.');
@@ -120,8 +123,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setSubmitting(true);
     try {
       const nowIso = new Date().toISOString();
+      const uniqueOrderId =
+        'ORD-' + Date.now().toString().slice(-6) + Math.floor(10 + Math.random() * 90);
       const newOrder: Order = {
-        id: 'ORD-' + Math.floor(100000 + Math.random() * 900000),
+        id: uniqueOrderId,
         userId: user.uid,
         date: new Date().toLocaleString(),
         createdAt: nowIso,
@@ -148,7 +153,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setStep('success');
     } catch (err) {
       console.error('Order submission error:', err);
-      setFormError('Failed to submit payment. Please check your connection and try again.');
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
+        setFormError(
+          'Order could not be saved due to database permissions. Please ensure you are signed in with a verified Google account or contact WhatsApp 01307789447.'
+        );
+      } else {
+        setFormError('Failed to submit payment. Please check your connection and try again.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -327,12 +339,25 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => onLogin()}
-                    className="w-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center gap-2 hover:opacity-90 transition-opacity"
+                    disabled={signingIn}
+                    onClick={async () => {
+                      setSigningIn(true);
+                      try {
+                        await onLogin();
+                      } finally {
+                        setSigningIn(false);
+                      }
+                    }}
+                    className="w-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold py-2.5 px-4 rounded-xl text-xs flex items-center justify-center gap-2 hover:opacity-90 disabled:opacity-60 transition-opacity"
                   >
                     <LogIn className="w-4 h-4" />
-                    <span>Sign In with Google Now</span>
+                    <span>{signingIn ? 'Opening Google Sign-In...' : 'Sign In with Google Now'}</span>
                   </button>
+                  {authError && (
+                    <div className="text-[11px] font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg px-3 py-2">
+                      {authError}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -414,6 +439,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <input
                       type="tel"
                       required
+                      maxLength={32}
                       value={senderPhone}
                       onChange={(e) => setSenderPhone(e.target.value)}
                       className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 focus:border-[#E2136E] outline-none font-mono"
@@ -457,6 +483,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <input
                         type="text"
                         required
+                        maxLength={128}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-transparent focus:border-[#E2136E] outline-none"
@@ -471,6 +498,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <input
                         type="tel"
                         required
+                        maxLength={32}
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-transparent focus:border-[#E2136E] outline-none"
@@ -486,6 +514,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <input
                       type="email"
                       required
+                      maxLength={256}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-transparent focus:border-[#E2136E] outline-none"

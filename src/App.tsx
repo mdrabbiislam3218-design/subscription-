@@ -12,6 +12,7 @@ import {
   setDoc,
   deleteDoc,
   collection,
+  getDocsFromServer,
   query,
   where,
   onSnapshot,
@@ -40,6 +41,10 @@ function sortOrdersNewest(list: Order[]): Order[] {
     const tB = b.createdAt ? Date.parse(b.createdAt) : 0;
     return tB - tA;
   });
+}
+
+function stripUndefined<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 export default function App() {
@@ -288,9 +293,20 @@ export default function App() {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Google Sign-In Error:', error);
-      setAuthError('Google Sign-In failed or was cancelled.');
+      const code = error?.code || '';
+      if (code === 'auth/popup-blocked') {
+        setAuthError(
+          'Sign-in popup was blocked. Please allow popups or open this link in Chrome/Safari.'
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'This domain is not authorized for Google Sign-In in Firebase Authentication settings.'
+        );
+      } else {
+        setAuthError('Google Sign-In failed or was cancelled. Please try again.');
+      }
     }
   };
 
@@ -350,12 +366,12 @@ export default function App() {
       throw new Error('Authentication required');
     }
 
-    const orderPayload: Order = {
+    const orderPayload: Order = stripUndefined({
       ...newOrder,
       userId: user.uid,
       status: 'Pending',
       licenseKeys: []
-    };
+    });
 
     try {
       await setDoc(doc(db, 'orders', newOrder.id), orderPayload);
@@ -365,6 +381,68 @@ export default function App() {
 
     setOrders((prev) => sortOrdersNewest([orderPayload, ...prev.filter((o) => o.id !== orderPayload.id)]));
     setCartItems([]);
+  };
+
+  const handleLookupOrderById = async (rawOrderId: string): Promise<Order | null> => {
+    if (!user || !isAdmin) return null;
+    const clean = rawOrderId.trim().replace(/^#/, '').toUpperCase();
+    if (!clean) return null;
+
+    const candidates = clean.startsWith('ORD-') ? [clean] : [clean, `ORD-${clean}`];
+    for (const candidateId of candidates) {
+      try {
+        const snap = await getDoc(doc(db, 'orders', candidateId));
+        if (snap.exists()) {
+          const found = snap.data() as Order;
+          setOrders((prev) =>
+            sortOrdersNewest([found, ...prev.filter((o) => o.id !== found.id)])
+          );
+          return found;
+        }
+      } catch (err) {
+        console.warn(`Order lookup failed for ${candidateId}:`, err);
+      }
+    }
+    return null;
+  };
+
+  const handleRefreshOrders = async (): Promise<{ count: number; restricted: boolean }> => {
+    if (!user) return { count: 0, restricted: false };
+    setFirestoreWarning(null);
+    if (isAdmin) {
+      try {
+        const snap = await getDocsFromServer(collection(db, 'orders'));
+        const allOrders: Order[] = [];
+        snap.forEach((docSnap) => {
+          allOrders.push(docSnap.data() as Order);
+        });
+        setOrders(sortOrdersNewest(allOrders));
+        return { count: allOrders.length, restricted: false };
+      } catch (err) {
+        console.error('Manual admin orders refresh error:', err);
+        setFirestoreWarning(
+          'Cross-user admin order query was blocked by remote Firestore rules. Showing orders for your signed-in account. Publish the updated firestore.rules in Firebase Console to view all customer orders.'
+        );
+        try {
+          const ownSnap = await getDocsFromServer(
+            query(collection(db, 'orders'), where('userId', '==', user.uid))
+          );
+          const ownList: Order[] = [];
+          ownSnap.forEach((d) => ownList.push(d.data() as Order));
+          setOrders(sortOrdersNewest(ownList));
+          return { count: ownList.length, restricted: true };
+        } catch {
+          return { count: 0, restricted: true };
+        }
+      }
+    }
+    const ownSnap = await getDocsFromServer(
+      query(collection(db, 'orders'), where('userId', '==', user.uid))
+    );
+    const list: Order[] = [];
+    ownSnap.forEach((d) => list.push(d.data() as Order));
+    setOrders(sortOrdersNewest(list));
+    return { count: list.length, restricted: false };
   };
 
   const handleUpdateOrderStatus = async (orderId: string, newStatus: Order['status']) => {
@@ -382,17 +460,18 @@ export default function App() {
     status: Order['status']
   ) => {
     try {
+      const cleanCreds = stripUndefined(credentials);
       await setDoc(
         doc(db, 'orders', orderId),
         {
-          licenseKeys: credentials,
+          licenseKeys: cleanCreds,
           status
         },
         { merge: true }
       );
       setOrders((prev) =>
         prev.map((o) =>
-          o.id === orderId ? { ...o, licenseKeys: credentials, status } : o
+          o.id === orderId ? { ...o, licenseKeys: cleanCreds, status } : o
         )
       );
     } catch (err) {
@@ -417,18 +496,20 @@ export default function App() {
   };
 
   const handleAddProduct = async (newProduct: Product) => {
-    setProductsList((prev) => [newProduct, ...prev]);
+    const cleanProd = stripUndefined(newProduct);
+    setProductsList((prev) => [cleanProd, ...prev]);
     try {
-      await setDoc(doc(db, 'products', newProduct.id), newProduct);
+      await setDoc(doc(db, 'products', cleanProd.id), cleanProd);
     } catch (err) {
       console.warn('Product saved locally (Firestore sync skipped):', err);
     }
   };
 
   const handleEditProduct = async (updatedProduct: Product) => {
-    setProductsList((prev) => prev.map((p) => (p.id === updatedProduct.id ? updatedProduct : p)));
+    const cleanProd = stripUndefined(updatedProduct);
+    setProductsList((prev) => prev.map((p) => (p.id === cleanProd.id ? cleanProd : p)));
     try {
-      await setDoc(doc(db, 'products', updatedProduct.id), updatedProduct, { merge: true });
+      await setDoc(doc(db, 'products', cleanProd.id), cleanProd, { merge: true });
     } catch (err) {
       console.warn('Product updated locally (Firestore sync skipped):', err);
     }
@@ -703,6 +784,8 @@ export default function App() {
             onAddProduct={handleAddProduct}
             onEditProduct={handleEditProduct}
             onDeleteProduct={handleDeleteProduct}
+            onLookupOrderById={handleLookupOrderById}
+            onRefreshOrders={handleRefreshOrders}
             firestoreWarning={firestoreWarning}
           />
         )}
@@ -856,6 +939,7 @@ export default function App() {
         onRemoveItem={handleRemoveItem}
         onCheckoutComplete={handleCheckoutComplete}
         user={user}
+        authError={authError}
         onLogin={handleGoogleLogin}
         onGoToAccount={() => setCurrentTab('account')}
       />
