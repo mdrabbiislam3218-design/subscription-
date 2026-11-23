@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ShoppingBag, Search, Sun, Moon, Menu, X, ShieldCheck, MessageCircle, User, Package, Key, Briefcase, BookOpen } from 'lucide-react';
 import { CartItem } from '../types';
+import { BrandLogo } from './BrandLogo';
 
 interface NavbarProps {
   cartItems: CartItem[];
@@ -48,9 +49,10 @@ export const Navbar: React.FC<NavbarProps> = ({
               onClick={() => onSelectTab('shop')}
               className="flex items-center gap-2.5 text-left group focus:outline-none"
             >
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform">
-                <ShieldCheck className="w-6 h-6" />
-              </div>
+              <BrandLogo
+                size="lg"
+                className="shadow-md shadow-blue-500/15 group-hover:scale-105 transition-transform"
+              />
               <div>
                 <div className="text-xl font-bold tracking-tight text-slate-900 dark:text-white flex items-center gap-1.5">
                   Net Zen <span className="text-blue-600">Bd</span>

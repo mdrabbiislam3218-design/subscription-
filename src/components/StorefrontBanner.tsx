@@ -3,7 +3,6 @@ import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   ShieldCheck,
   Star,
-  Zap,
   ChevronLeft,
   ChevronRight,
   Sparkles,
@@ -16,6 +15,7 @@ import {
   Award
 } from 'lucide-react';
 import certificateImg from '../assets/images/netzen_bd_certificate_1795325413871.jpg';
+import { BrandLogo } from './BrandLogo';
 
 interface StorefrontBannerProps {
   onSelectCategory: (category: string) => void;
@@ -208,9 +208,7 @@ export const StorefrontBanner: React.FC<StorefrontBannerProps> = ({
                     <div className="mx-auto w-56 h-2.5 rounded-t-xl bg-gradient-to-r from-blue-500/20 via-white to-blue-500/20 dark:from-blue-500/30 dark:via-slate-700 dark:to-blue-500/30 border-t border-white/80 dark:border-slate-600/50" />
                     <div className="px-4 py-2 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-blue-100 dark:border-slate-700 shadow-md flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-md bg-blue-600 text-white flex items-center justify-center">
-                          <Zap className="w-3.5 h-3.5 fill-current" />
-                        </span>
+                        <BrandLogo size="sm" />
                         <span className="text-xs font-extrabold text-slate-900 dark:text-white tracking-tight">
                           Net Zen Bd
                         </span>
@@ -226,10 +224,8 @@ export const StorefrontBanner: React.FC<StorefrontBannerProps> = ({
                 <div className="lg:col-span-5 text-center space-y-3">
                   {/* Top Header Lockup */}
                   <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
-                    <div className="flex items-center gap-1.5 font-extrabold text-slate-900 dark:text-white">
-                      <span className="w-6 h-6 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-xs">
-                        <Zap className="w-3.5 h-3.5 fill-current" />
-                      </span>
+                    <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-white">
+                      <BrandLogo size="md" />
                       <span>
                         Net Zen <span className="text-blue-600 dark:text-blue-400">Bd</span>
                       </span>

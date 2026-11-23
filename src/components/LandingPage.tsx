@@ -1,5 +1,6 @@
 import React from 'react';
 import { ShieldCheck, Zap, Headphones, ArrowRight, CheckCircle2, Star, Lock, Smartphone, Globe } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 interface LandingPageProps {
   onEnterStore: () => void;
@@ -17,9 +18,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterStore, onOpenWh
       {/* Top Header */}
       <header className="relative z-10 max-w-7xl mx-auto w-full px-6 py-6 flex items-center justify-between border-b border-slate-800/80">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-lg shadow-blue-500/30">
-            <ShieldCheck className="w-6 h-6" />
-          </div>
+          <BrandLogo size="lg" className="shadow-lg shadow-blue-500/20" />
           <div>
             <div className="text-xl font-bold tracking-tight text-white flex items-center gap-1">
               Net Zen <span className="text-blue-500">Bd</span>

@@ -31,6 +31,7 @@ import { AccountPortal } from './components/AccountPortal';
 import { AdminPanel } from './components/AdminPanel';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { StorefrontBanner } from './components/StorefrontBanner';
+import { BrandLogo } from './components/BrandLogo';
 import { ShieldCheck, Star, Headphones, Award, Zap, LogIn, User } from 'lucide-react';
 
 function sortOrdersNewest(list: Order[]): Order[] {
@@ -711,10 +712,8 @@ export default function App() {
       <footer className="bg-slate-900 text-slate-400 py-12 px-4 sm:px-6 lg:px-8 border-t border-slate-800">
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-8 mb-8">
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-white font-bold text-lg">
-              <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center text-white">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
+            <div className="flex items-center gap-2.5 text-white font-bold text-lg">
+              <BrandLogo size="md" />
               <span>Net Zen Bd</span>
             </div>
             <p className="text-xs text-slate-400 leading-relaxed">
