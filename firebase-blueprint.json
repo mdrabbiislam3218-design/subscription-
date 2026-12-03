@@ -60,6 +60,23 @@
         "productType": { "type": "string", "enum": ["key", "credentials", "note"] }
       },
       "required": ["id", "name", "category", "price", "inStock"]
+    },
+    "SiteMaintenance": {
+      "title": "SiteMaintenance",
+      "description": "Website terminate / scheduled maintenance mode configuration managed by admin",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "title": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "reasonTag": { "type": "string", "maxLength": 100 },
+        "startsAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "endsAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "durationMinutes": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 256 }
+      },
+      "required": ["enabled", "title", "message", "startsAt", "endsAt", "durationMinutes", "updatedAt", "updatedBy"]
     }
   },
   "firestore": {
@@ -74,6 +91,10 @@
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
       "description": "Digital products catalog managed by admin"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteMaintenance" },
+      "description": "Global site settings including maintenance/terminate schedule"
     }
   }
 }

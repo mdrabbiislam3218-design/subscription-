@@ -73,3 +73,15 @@ export interface Review {
   comment: string;
   productName: string;
 }
+
+export interface MaintenanceConfig {
+  enabled: boolean;
+  title: string;
+  message: string;
+  reasonTag: string;
+  startsAt: string;
+  endsAt: string;
+  durationMinutes: number;
+  updatedAt: string;
+  updatedBy: string;
+}

@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { CATEGORIES, PRODUCTS, REVIEWS } from './data';
-import { Product, CartItem, Order, DeliveredCredential } from './types';
+import { Product, CartItem, Order, DeliveredCredential, MaintenanceConfig } from './types';
 import {
   auth,
   googleProvider,
@@ -29,12 +29,22 @@ import { OrdersPortal } from './components/OrdersPortal';
 import { ResellerPortal } from './components/ResellerPortal';
 import { BlogSection } from './components/BlogSection';
 import { AccountPortal } from './components/AccountPortal';
-import { AdminPanel } from './components/AdminPanel';
+const AdminPanel = lazy(() =>
+  import('./components/AdminPanel').then((mod) => ({ default: mod.AdminPanel }))
+);
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { StorefrontBanner } from './components/StorefrontBanner';
+import { MaintenanceScreen } from './components/MaintenanceScreen';
 import { BrandLogo } from './components/BrandLogo';
-import { ShieldCheck, Star, Headphones, Award, Zap, LogIn, User } from 'lucide-react';
+import { ShieldCheck, Star, Headphones, Award, Zap, LogIn, User, Power, Eye } from 'lucide-react';
 import { getOrderTimestampMs } from './utils/dateTime';
+import {
+  DEFAULT_MAINTENANCE_CONFIG,
+  MAINTENANCE_STORAGE_KEY,
+  getCountdownParts,
+  isMaintenanceCurrentlyActive,
+  isMaintenanceExpired
+} from './utils/maintenance';
 
 function sortOrdersNewest(list: Order[]): Order[] {
   return [...list].sort((a, b) => getOrderTimestampMs(b) - getOrderTimestampMs(a));
@@ -90,6 +100,19 @@ export default function App() {
   const [usersList, setUsersList] = useState<
     { uid: string; email: string; displayName: string; phoneNumber: string; balance: number; createdAt: string }[]
   >([]);
+  const [maintenanceConfig, setMaintenanceConfig] = useState<MaintenanceConfig>(() => {
+    try {
+      const saved = localStorage.getItem(MAINTENANCE_STORAGE_KEY);
+      if (saved) {
+        return { ...DEFAULT_MAINTENANCE_CONFIG, ...JSON.parse(saved) };
+      }
+    } catch {
+      // Ignore storage read error
+    }
+    return DEFAULT_MAINTENANCE_CONFIG;
+  });
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [previewMaintenance, setPreviewMaintenance] = useState<boolean>(false);
 
   const isAdmin = Boolean(user && isAdminEmail(user.email));
 
@@ -155,11 +178,9 @@ export default function App() {
           });
           setOrders(sortOrdersNewest(allOrders));
         },
-        (error) => {
-          console.error('Admin orders listener error:', error);
-          const errCode = (error as { code?: string })?.code || 'permission-denied';
+        () => {
           setFirestoreWarning(
-            `Cross-user admin order query blocked (${errCode}) on project main-crawler-wf38q. Currently showing only orders placed by your own signed-in account. Publish the updated firestore.rules in Firebase Console so Admin (${user.email}) can receive all customer orders.`
+            'Cross-user admin order sync is currently restricted by server permissions. Showing only orders from your signed-in account.'
           );
           const ownQuery = query(collection(db, 'orders'), where('userId', '==', user.uid));
           fallbackUnsubscribe = onSnapshot(
@@ -169,8 +190,8 @@ export default function App() {
               snap.forEach((d) => list.push(normalizeOrder(d.id, d.data())));
               setOrders(sortOrdersNewest(list));
             },
-            (err2) => {
-              console.error('Fallback orders listener error:', err2);
+            () => {
+              // Silent fallback error
             }
           );
         }
@@ -311,24 +332,88 @@ export default function App() {
     }
   }, [darkMode]);
 
+  // Real-time Site Maintenance / Terminate config sync
+  useEffect(() => {
+    const maintRef = doc(db, 'settings', 'maintenance');
+    const unsubscribe = onSnapshot(
+      maintRef,
+      (docSnap) => {
+        if (docSnap.exists()) {
+          const data = docSnap.data() as Partial<MaintenanceConfig>;
+          const merged: MaintenanceConfig = {
+            ...DEFAULT_MAINTENANCE_CONFIG,
+            ...data
+          };
+          setMaintenanceConfig(merged);
+          try {
+            localStorage.setItem(MAINTENANCE_STORAGE_KEY, JSON.stringify(merged));
+          } catch {
+            // Ignore storage write error
+          }
+        }
+      },
+      () => {
+        // Keep local cache if remote read is unavailable
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  // 1-second live tick for maintenance countdown and automatic site resumption
+  useEffect(() => {
+    if (!maintenanceConfig.enabled && !previewMaintenance) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [maintenanceConfig.enabled, previewMaintenance]);
+
+  // Automatically re-open website as soon as the countdown reaches zero
+  useEffect(() => {
+    if (!isMaintenanceExpired(maintenanceConfig, nowMs)) return;
+
+    const resumedConfig: MaintenanceConfig = {
+      ...maintenanceConfig,
+      enabled: false,
+      updatedAt: new Date().toISOString()
+    };
+    setMaintenanceConfig(resumedConfig);
+    setPreviewMaintenance(false);
+    try {
+      localStorage.setItem(MAINTENANCE_STORAGE_KEY, JSON.stringify(resumedConfig));
+    } catch {
+      // Ignore storage write error
+    }
+
+    if (isAdmin) {
+      setDoc(doc(db, 'settings', 'maintenance'), stripUndefined(resumedConfig)).catch(() => {
+        // Silent fallback if remote update is restricted
+      });
+    }
+  }, [maintenanceConfig, nowMs, isAdmin]);
+
   const handleGoogleLogin = async () => {
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error: any) {
-      console.error('Google Sign-In Error:', error);
       const code = error?.code || '';
       if (code === 'auth/popup-blocked') {
         setAuthError(
           'Sign-in popup was blocked. Please allow popups or open this link in Chrome/Safari.'
         );
-      } else if (code === 'auth/unauthorized-domain') {
-        const host = typeof window !== 'undefined' ? window.location.hostname : '';
-        setAuthError(
-          `Domain "${host}" is not authorized for Google Sign-In in Firebase Console (Authentication > Settings > Authorized domains).`
-        );
+      } else if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
+        setAuthError('Sign-in was cancelled. Please try again.');
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('Network error during sign-in. Please check your internet connection.');
       } else {
-        setAuthError('Google Sign-In failed or was cancelled. Please try again.');
+        setAuthError(
+          'Unable to complete sign-in right now. Please try again or contact WhatsApp support (01307789447).'
+        );
       }
     }
   };
@@ -441,11 +526,9 @@ export default function App() {
         });
         setOrders(sortOrdersNewest(allOrders));
         return { count: allOrders.length, restricted: false };
-      } catch (err) {
-        console.error('Manual admin orders refresh error:', err);
-        const errCode = (err as { code?: string })?.code || 'permission-denied';
+      } catch {
         setFirestoreWarning(
-          `Cross-user admin order query blocked (${errCode}) on project main-crawler-wf38q. Currently showing only orders placed by your own signed-in account. Publish the updated firestore.rules in Firebase Console so Admin (${user.email}) can receive all customer orders.`
+          'Cross-user admin order sync is currently restricted by server permissions. Showing only orders from your signed-in account.'
         );
         try {
           const ownSnap = await getDocsFromServer(
@@ -558,8 +641,111 @@ export default function App() {
     return matchesCategory && matchesSearch;
   });
 
+  const handleSaveMaintenance = async (
+    nextConfig: MaintenanceConfig
+  ): Promise<{ syncedRemote: boolean }> => {
+    const cleanConfig = stripUndefined(nextConfig);
+    setMaintenanceConfig(cleanConfig);
+    setNowMs(Date.now());
+    if (!cleanConfig.enabled) {
+      setPreviewMaintenance(false);
+    }
+    try {
+      localStorage.setItem(MAINTENANCE_STORAGE_KEY, JSON.stringify(cleanConfig));
+    } catch {
+      // Ignore storage write error
+    }
+
+    try {
+      await setDoc(doc(db, 'settings', 'maintenance'), cleanConfig);
+      return { syncedRemote: true };
+    } catch {
+      return { syncedRemote: false };
+    }
+  };
+
+  const maintenanceActive = isMaintenanceCurrentlyActive(maintenanceConfig, nowMs);
+  const adminCountdown = getCountdownParts(
+    maintenanceConfig.startsAt,
+    maintenanceConfig.endsAt,
+    nowMs
+  );
+
+  if ((maintenanceActive && !isAdmin) || (previewMaintenance && isAdmin)) {
+    return (
+      <>
+        <MaintenanceScreen
+          config={maintenanceConfig}
+          nowMs={nowMs}
+          user={user}
+          isAdmin={isAdmin}
+          onOpenWhatsApp={() => setWhatsappOpen(true)}
+          onAdminLogin={handleGoogleLogin}
+          onLogout={handleLogout}
+          onEnterAdmin={() => {
+            setPreviewMaintenance(false);
+            setCurrentTab('admin');
+          }}
+          onDisableMaintenance={() => {
+            handleSaveMaintenance({
+              ...maintenanceConfig,
+              enabled: false,
+              updatedAt: new Date().toISOString(),
+              updatedBy: user?.email || 'Admin'
+            });
+          }}
+        />
+        <WhatsAppModal isOpen={whatsappOpen} onClose={() => setWhatsappOpen(false)} />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors">
+      {/* Admin-only Maintenance Active Status Strip */}
+      {maintenanceActive && isAdmin && (
+        <div className="bg-red-600 text-white text-xs py-2 px-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 font-bold">
+            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+            <span>
+              ওয়েবসাইট টারমিনেট (মেইনটেন্যান্স মোড) চালু আছে — সাধারণ ভিজিটররা মেইনটেন্যান্স পেজ দেখছে
+            </span>
+            {adminCountdown.hasCountdown && (
+              <span className="font-mono bg-black/20 px-2 py-0.5 rounded-md tabular-nums">
+                {String(adminCountdown.hours + adminCountdown.days * 24).padStart(2, '0')}:
+                {String(adminCountdown.minutes).padStart(2, '0')}:
+                {String(adminCountdown.seconds).padStart(2, '0')}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPreviewMaintenance(true)}
+              className="bg-white/15 hover:bg-white/25 text-white font-bold px-3 py-1 rounded-lg inline-flex items-center gap-1 transition-colors"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>প্রিভিউ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleSaveMaintenance({
+                  ...maintenanceConfig,
+                  enabled: false,
+                  updatedAt: new Date().toISOString(),
+                  updatedBy: user?.email || 'Admin'
+                })
+              }
+              className="bg-white text-red-700 hover:bg-red-50 font-extrabold px-3 py-1 rounded-lg inline-flex items-center gap-1 transition-colors"
+            >
+              <Power className="w-3.5 h-3.5" />
+              <span>এখনই চালু করুন</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Navbar */}
       <Navbar
         cartItems={cartItems}
@@ -806,22 +992,34 @@ export default function App() {
           />
         )}
 
-        {currentTab === 'admin' && (
-          <AdminPanel
-            user={user}
-            orders={orders}
-            products={productsList}
-            usersList={usersList}
-            onUpdateOrderStatus={handleUpdateOrderStatus}
-            onDeliverOrder={handleDeliverOrder}
-            onUpdateUserBalance={handleUpdateUserBalance}
-            onAddProduct={handleAddProduct}
-            onEditProduct={handleEditProduct}
-            onDeleteProduct={handleDeleteProduct}
-            onLookupOrderById={handleLookupOrderById}
-            onRefreshOrders={handleRefreshOrders}
-            firestoreWarning={firestoreWarning}
-          />
+        {currentTab === 'admin' && isAdmin && (
+          <Suspense
+            fallback={
+              <div className="max-w-7xl mx-auto px-4 py-16 text-center text-xs text-slate-500">
+                Loading Admin Panel...
+              </div>
+            }
+          >
+            <AdminPanel
+              user={user}
+              orders={orders}
+              products={productsList}
+              usersList={usersList}
+              onUpdateOrderStatus={handleUpdateOrderStatus}
+              onDeliverOrder={handleDeliverOrder}
+              onUpdateUserBalance={handleUpdateUserBalance}
+              onAddProduct={handleAddProduct}
+              onEditProduct={handleEditProduct}
+              onDeleteProduct={handleDeleteProduct}
+              onLookupOrderById={handleLookupOrderById}
+              onRefreshOrders={handleRefreshOrders}
+              firestoreWarning={firestoreWarning}
+              maintenanceConfig={maintenanceConfig}
+              nowMs={nowMs}
+              onSaveMaintenance={handleSaveMaintenance}
+              onPreviewMaintenance={() => setPreviewMaintenance(true)}
+            />
+          </Suspense>
         )}
       </main>
 

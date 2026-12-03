@@ -14,15 +14,15 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, Error
     this.state = { hasError: false, errorMessage: '' };
   }
 
-  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+  static getDerivedStateFromError(): ErrorBoundaryState {
     return {
       hasError: true,
-      errorMessage: error?.message || 'Unexpected application error'
+      errorMessage: 'An unexpected error occurred. Please reload the page and try again.'
     };
   }
 
-  componentDidCatch(error: Error) {
-    console.error('Application ErrorBoundary caught error:', error);
+  componentDidCatch() {
+    // Error handled cleanly by ErrorBoundary fallback UI
   }
 
   render() {

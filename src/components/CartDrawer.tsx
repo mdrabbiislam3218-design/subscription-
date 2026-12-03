@@ -158,28 +158,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setTrxId('');
       setSenderPhone('');
       setStep('success');
-    } catch (err) {
-      console.error('Order submission error:', err);
-      const rawMsg = err instanceof Error ? err.message : '';
-      let parsedError = rawMsg;
-      try {
-        const parsed = JSON.parse(rawMsg) as { error?: string };
-        if (parsed?.error) parsedError = parsed.error;
-      } catch {
-        // Not JSON
-      }
-      const lower = parsedError.toLowerCase();
-      if (lower.includes('permission') || lower.includes('permission_denied')) {
-        setFormError(
-          `Order could not be saved to Firestore (${parsedError}). Please publish firestore.rules in Firebase Console or contact WhatsApp 01307789447.`
-        );
-      } else {
-        setFormError(
-          parsedError
-            ? `Failed to submit order: ${parsedError}`
-            : 'Failed to submit payment. Please check your connection and try again.'
-        );
-      }
+    } catch {
+      setFormError(
+        'Order could not be submitted right now. Please verify your details and try again, or contact WhatsApp support (01307789447).'
+      );
     } finally {
       setSubmitting(false);
     }

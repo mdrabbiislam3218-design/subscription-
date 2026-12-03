@@ -423,7 +423,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
       {activeTab === 'orders' && (
         <div className="space-y-4">
           <div className="p-4 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-2xl text-xs text-blue-900 dark:text-blue-200">
-            Live Firestore sync active: as soon as Admin verifies your bKash payment and sends your product, status and keys update automatically.
+            Live order sync active: as soon as Admin verifies your bKash payment and sends your product, status and keys update automatically.
           </div>
 
           {orders.length === 0 ? (

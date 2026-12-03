@@ -24,15 +24,24 @@ import {
   Search,
   X,
   ArrowRight,
-  RefreshCw
+  RefreshCw,
+  Power,
+  Wrench,
+  Eye
 } from 'lucide-react';
+import { MaintenanceConfig } from '../types';
 import { isAdminEmail } from '../firebase';
 import { OrderPerformanceChart } from './OrderPerformanceChart';
 import { formatOrderDateTime } from '../utils/dateTime';
-import firestoreRulesText from '../../firestore.rules?raw';
-
-const FIREBASE_RULES_CONSOLE_URL =
-  'https://console.firebase.google.com/project/main-crawler-wf38q/firestore/databases/ai-studio-substorebddigita-c3d4c19d-6ff2-4987-9ed4-e401b1c82907/rules';
+import {
+  DEFAULT_MAINTENANCE_CONFIG,
+  MAINTENANCE_REASON_PRESETS,
+  formatBengaliDateTime,
+  formatDurationLabel,
+  getCountdownParts,
+  isMaintenanceCurrentlyActive,
+  toLocalDateTimeInputValue
+} from '../utils/maintenance';
 
 export interface AdminUserRecord {
   uid: string;
@@ -61,6 +70,10 @@ interface AdminPanelProps {
   onLookupOrderById?: (orderId: string) => Promise<Order | null>;
   onRefreshOrders?: () => Promise<{ count: number; restricted: boolean }>;
   firestoreWarning?: string | null;
+  maintenanceConfig?: MaintenanceConfig;
+  nowMs?: number;
+  onSaveMaintenance?: (config: MaintenanceConfig) => Promise<{ syncedRemote: boolean }>;
+  onPreviewMaintenance?: () => void;
 }
 
 interface DraftItemCredential {
@@ -131,9 +144,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onDeleteProduct,
   onLookupOrderById,
   onRefreshOrders,
-  firestoreWarning
+  firestoreWarning,
+  maintenanceConfig,
+  nowMs = Date.now(),
+  onSaveMaintenance,
+  onPreviewMaintenance
 }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'users' | 'products' | 'add-product'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'users' | 'products' | 'add-product' | 'maintenance'>('dashboard');
   const [orderFilter, setOrderFilter] = useState<'All' | Order['status']>('All');
   const [orderSearch, setOrderSearch] = useState<string>('');
   const [trackQuery, setTrackQuery] = useState<string>('');
@@ -148,8 +165,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [balanceInputs, setBalanceInputs] = useState<Record<string, string>>({});
   const [updatingUid, setUpdatingUid] = useState<string | null>(null);
-  const [copiedRules, setCopiedRules] = useState<boolean>(false);
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Website Terminate / Maintenance Mode form state
+  const [maintTag, setMaintTag] = useState<string>(maintenanceConfig?.reasonTag || DEFAULT_MAINTENANCE_CONFIG.reasonTag);
+  const [maintTitle, setMaintTitle] = useState<string>(maintenanceConfig?.title || DEFAULT_MAINTENANCE_CONFIG.title);
+  const [maintMessage, setMaintMessage] = useState<string>(maintenanceConfig?.message || DEFAULT_MAINTENANCE_CONFIG.message);
+  const [maintDurationMins, setMaintDurationMins] = useState<number>(maintenanceConfig?.durationMinutes || 60);
+  const [maintStartInput, setMaintStartInput] = useState<string>(() =>
+    maintenanceConfig?.startsAt ? toLocalDateTimeInputValue(maintenanceConfig.startsAt) : toLocalDateTimeInputValue(new Date())
+  );
+  const [maintEndInput, setMaintEndInput] = useState<string>(() =>
+    maintenanceConfig?.endsAt
+      ? toLocalDateTimeInputValue(maintenanceConfig.endsAt)
+      : toLocalDateTimeInputValue(new Date(Date.now() + 60 * 60000))
+  );
+  const [savingMaint, setSavingMaint] = useState<boolean>(false);
 
   // New/Edit Product Form State
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -202,6 +233,86 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const activeTrackedOrder = trackedOrder
     ? orders.find((o) => o.id === trackedOrder.id) || trackedOrder
     : null;
+
+  useEffect(() => {
+    if (!maintenanceConfig) return;
+    setMaintTag(maintenanceConfig.reasonTag || DEFAULT_MAINTENANCE_CONFIG.reasonTag);
+    setMaintTitle(maintenanceConfig.title || DEFAULT_MAINTENANCE_CONFIG.title);
+    setMaintMessage(maintenanceConfig.message || DEFAULT_MAINTENANCE_CONFIG.message);
+    if (typeof maintenanceConfig.durationMinutes === 'number' && maintenanceConfig.durationMinutes > 0) {
+      setMaintDurationMins(maintenanceConfig.durationMinutes);
+    }
+    if (maintenanceConfig.startsAt) {
+      setMaintStartInput(toLocalDateTimeInputValue(maintenanceConfig.startsAt));
+    }
+    if (maintenanceConfig.endsAt) {
+      setMaintEndInput(toLocalDateTimeInputValue(maintenanceConfig.endsAt));
+    }
+  }, [maintenanceConfig]);
+
+  const maintenanceIsLive = isMaintenanceCurrentlyActive(maintenanceConfig, nowMs);
+  const liveCountdown = maintenanceConfig
+    ? getCountdownParts(maintenanceConfig.startsAt, maintenanceConfig.endsAt, nowMs)
+    : getCountdownParts('', '', nowMs);
+
+  const applyDurationPreset = (minutes: number) => {
+    const start = new Date();
+    const end = new Date(start.getTime() + minutes * 60000);
+    setMaintDurationMins(minutes);
+    setMaintStartInput(toLocalDateTimeInputValue(start));
+    setMaintEndInput(toLocalDateTimeInputValue(end));
+  };
+
+  const handleToggleMaintenance = async (enableSiteTermination: boolean) => {
+    if (!onSaveMaintenance) return;
+    setStatusBanner(null);
+
+    const startDate = maintStartInput ? new Date(maintStartInput) : new Date();
+    let endDate = maintEndInput ? new Date(maintEndInput) : new Date(startDate.getTime() + (maintDurationMins || 60) * 60000);
+
+    if (enableSiteTermination && (Number.isNaN(endDate.getTime()) || endDate.getTime() <= Date.now())) {
+      const freshStart = new Date();
+      const mins = Math.max(1, maintDurationMins || 60);
+      endDate = new Date(freshStart.getTime() + mins * 60000);
+      setMaintStartInput(toLocalDateTimeInputValue(freshStart));
+      setMaintEndInput(toLocalDateTimeInputValue(endDate));
+    }
+
+    const computedMinutes =
+      !Number.isNaN(startDate.getTime()) && !Number.isNaN(endDate.getTime()) && endDate.getTime() > startDate.getTime()
+        ? Math.round((endDate.getTime() - startDate.getTime()) / 60000)
+        : Math.max(0, maintDurationMins || 0);
+
+    const payload: MaintenanceConfig = {
+      enabled: enableSiteTermination,
+      title: (maintTitle.trim() || DEFAULT_MAINTENANCE_CONFIG.title).slice(0, 200),
+      message: (maintMessage.trim() || DEFAULT_MAINTENANCE_CONFIG.message).slice(0, 1000),
+      reasonTag: (maintTag.trim() || DEFAULT_MAINTENANCE_CONFIG.reasonTag).slice(0, 100),
+      startsAt: Number.isNaN(startDate.getTime()) ? new Date().toISOString() : startDate.toISOString(),
+      endsAt: Number.isNaN(endDate.getTime()) ? '' : endDate.toISOString(),
+      durationMinutes: Math.min(43200, Math.max(0, computedMinutes)),
+      updatedAt: new Date().toISOString(),
+      updatedBy: (user?.email || 'Admin').slice(0, 256)
+    };
+
+    setSavingMaint(true);
+    try {
+      const res = await onSaveMaintenance(payload);
+      setStatusBanner({
+        type: 'success',
+        text: enableSiteTermination
+          ? `ওয়েবসাইট টারমিনেট (মেইনটেন্যান্স মোড) চালু হয়েছে! কাউন্টডাউন শেষ হলে (${formatBengaliDateTime(payload.endsAt)}) সাইট অটোমেটিক চালু হবে।${res.syncedRemote ? '' : ' (লোকাল প্রিভিউতে সংরক্ষিত)'}`
+          : 'ওয়েবসাইট এখন সম্পূর্ণ চালু আছে! সব ভিজিটর আবার স্টোর দেখতে পাচ্ছে।'
+      });
+    } catch {
+      setStatusBanner({
+        type: 'error',
+        text: 'মেইনটেন্যান্স সেটিংস সেভ করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
+      });
+    } finally {
+      setSavingMaint(false);
+    }
+  };
 
   if (!isAdmin) {
     return (
@@ -377,11 +488,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         type: 'success',
         text: `Delivered to ${order.customerName} (${order.id}). Keys/credentials are now live in the customer's account.`
       });
-    } catch (err) {
-      console.error('Delivery failed:', err);
+    } catch {
       setStatusBanner({
         type: 'error',
-        text: 'Could not save delivery to Firestore. Check Firestore rules/permissions.'
+        text: 'Could not save delivery right now. Please check your permissions and try again.'
       });
     } finally {
       setDeliveringOrderId(null);
@@ -519,8 +629,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   setStatusBanner({
                     type: res.restricted ? 'error' : 'success',
                     text: res.restricted
-                      ? `Synced ${res.count} own-account orders (remote Firestore rules blocked cross-user admin list).`
-                      : `Synced ${res.count} live orders from Firestore.`
+                      ? `Synced ${res.count} own-account orders (cross-user sync is currently restricted).`
+                      : `Synced ${res.count} live orders.`
                   });
                 } finally {
                   setRefreshingOrders(false);
@@ -532,6 +642,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <span>{refreshingOrders ? 'Syncing...' : 'Sync Orders'}</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('maintenance')}
+            className={`font-bold px-3.5 py-2 rounded-xl transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+              maintenanceIsLive
+                ? 'bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-600/30'
+                : 'bg-orange-500/20 hover:bg-orange-500/30 text-orange-200 border border-orange-400/30'
+            }`}
+          >
+            <Power className={`w-3.5 h-3.5 ${maintenanceIsLive ? 'animate-pulse' : ''}`} />
+            <span>
+              {maintenanceIsLive ? 'ওয়েবসাইট টারমিনেটেড (চালু করুন)' : 'ওয়েবসাইট টারমিনেট'}
+            </span>
+          </button>
           {pendingCount > 0 && (
             <button
               onClick={() => {
@@ -546,49 +670,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       </div>
 
-      {/* Firestore Warning if cross-user admin reads are blocked by remote rules */}
+      {/* Warning if cross-user admin reads are restricted */}
       {firestoreWarning && (
         <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border-2 border-amber-300 dark:border-amber-700 text-xs text-amber-950 dark:text-amber-100 space-y-3 shadow-sm">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <div className="font-extrabold text-sm">
-                অন্য অ্যাকাউন্টের অর্ডার দেখতে Firebase Firestore Rules Publish করতে হবে
+                Cross-User Order Sync Restricted
               </div>
               <p className="text-amber-900 dark:text-amber-200 leading-relaxed">
                 {firestoreWarning}
               </p>
-              <p className="text-amber-800 dark:text-amber-300 leading-relaxed">
-                ১) নিচের <strong>Copy Firestore Rules</strong> বাটনে ক্লিক করুন → ২) <strong>Open Firebase Rules Console</strong> খুলে সব মুছে পেস্ট করে <strong>Publish</strong> দিন → ৩) এরপর <strong>Sync Orders</strong> চাপুন।
-              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 pl-7">
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard.writeText(firestoreRulesText);
-                setCopiedRules(true);
-                setTimeout(() => setCopiedRules(false), 2500);
-              }}
-              className="bg-amber-600 hover:bg-amber-700 text-white font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 transition-colors shadow-xs"
-            >
-              {copiedRules ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedRules ? 'Rules Copied!' : 'Copy Firestore Rules'}</span>
-            </button>
-
-            <a
-              href={FIREBASE_RULES_CONSOLE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 hover:opacity-90 transition-opacity"
-            >
-              <span>Open Firebase Rules Console</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </a>
-
-            {onRefreshOrders && (
+          {onRefreshOrders && (
+            <div className="flex flex-wrap items-center gap-2.5 pl-7">
               <button
                 type="button"
                 disabled={refreshingOrders}
@@ -600,7 +698,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     setStatusBanner({
                       type: res.restricted ? 'error' : 'success',
                       text: res.restricted
-                        ? `Still blocked by remote Firestore rules (${res.count} own-account orders). Make sure you clicked Publish in Firebase Rules Console.`
+                        ? `Cross-user sync still restricted (${res.count} own-account orders).`
                         : `Synced ${res.count} live orders across all customer accounts!`
                     });
                   } finally {
@@ -612,8 +710,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshingOrders ? 'animate-spin' : ''}`} />
                 <span>{refreshingOrders ? 'Checking...' : 'Re-check Sync Orders'}</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -872,6 +970,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         >
           <Plus className="w-4 h-4" />
           <span>Add New Product</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('maintenance')}
+          className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 ${
+            activeTab === 'maintenance'
+              ? 'bg-red-600 text-white shadow'
+              : maintenanceIsLive
+                ? 'bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-300 border border-red-300 dark:border-red-800'
+                : 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border border-orange-200 dark:border-orange-900'
+          }`}
+        >
+          <Power className="w-3.5 h-3.5" />
+          <span>ওয়েবসাইট টারমিনেট</span>
+          {maintenanceIsLive && <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />}
         </button>
       </div>
 
@@ -1326,7 +1438,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   } catch {
                                     setStatusBanner({
                                       type: 'error',
-                                      text: `Could not update status for ${order.id}. Check Firestore permissions.`
+                                      text: `Could not update status for ${order.id}. Please check permissions.`
                                     });
                                   }
                                 }}
@@ -1349,7 +1461,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                   } catch {
                                     setStatusBanner({
                                       type: 'error',
-                                      text: `Could not reject ${order.id}. Check Firestore permissions.`
+                                      text: `Could not reject ${order.id}. Please check permissions.`
                                     });
                                   }
                                 }}
@@ -1449,7 +1561,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           } catch {
                             setStatusBanner({
                               type: 'error',
-                              text: 'Failed to update user balance in Firestore.'
+                              text: 'Failed to update user balance. Please try again.'
                             });
                           } finally {
                             setUpdatingUid(null);
@@ -1783,6 +1895,322 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               {editingProductId ? 'Save Product Changes' : 'Publish New Product'}
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Tab 5: Website Terminate / Maintenance Mode */}
+      {activeTab === 'maintenance' && (
+        <div className="space-y-6">
+          {/* Live Status Banner Card */}
+          <div
+            className={`rounded-3xl p-6 sm:p-8 border-2 flex flex-col lg:flex-row lg:items-center justify-between gap-6 ${
+              maintenanceIsLive
+                ? 'bg-red-50/90 dark:bg-red-950/30 border-red-300 dark:border-red-800'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+            }`}
+          >
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-2 text-xs font-bold">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    maintenanceIsLive ? 'bg-red-600 animate-pulse' : 'bg-emerald-500'
+                  }`}
+                />
+                <span className={maintenanceIsLive ? 'text-red-700 dark:text-red-300' : 'text-emerald-600 dark:text-emerald-400'}>
+                  {maintenanceIsLive
+                    ? 'ওয়েবসাইট বর্তমানে টারমিনেট (মেইনটেন্যান্স মোড চালু) অবস্থায় আছে'
+                    : 'ওয়েবসাইট বর্তমানে স্বাভাবিকভাবে চালু (LIVE) আছে'}
+                </span>
+              </div>
+
+              <h3 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+                ওয়েবসাইট টারমিনেট ও মেইনটেন্যান্স কন্ট্রোল
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
+                ওয়েবসাইট আপডেট বা মেইনটেন্যান্স করার সময় এটি চালু করলে সাধারণ ভিজিটররা স্টোরের কোনো পেজ দেখবে না—শুধু বাংলা মেসেজ, সময়সূচি ও লাইভ কাউন্টডাউন দেখতে পাবে। নির্ধারিত কাউন্টডাউন শেষ হলে ওয়েবসাইট <strong>অটোমেটিক চালু</strong> হয়ে যাবে।
+              </p>
+
+              {maintenanceIsLive && liveCountdown.hasCountdown && (
+                <div className="inline-flex flex-wrap items-center gap-3 pt-1 text-xs font-bold text-red-700 dark:text-red-300">
+                  <span className="inline-flex items-center gap-1.5 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-800 font-mono tabular-nums">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      বাকি সময়: {String(liveCountdown.hours + liveCountdown.days * 24).padStart(2, '0')}:
+                      {String(liveCountdown.minutes).padStart(2, '0')}:
+                      {String(liveCountdown.seconds).padStart(2, '0')}
+                    </span>
+                  </span>
+                  <span>চালু হবে: {formatBengaliDateTime(maintenanceConfig?.endsAt || '')}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              {onPreviewMaintenance && (
+                <button
+                  type="button"
+                  onClick={onPreviewMaintenance}
+                  className="bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-bold px-4 py-3 rounded-xl inline-flex items-center gap-2 transition-colors"
+                >
+                  <Eye className="w-4 h-4" />
+                  <span>পেজ প্রিভিউ দেখুন</span>
+                </button>
+              )}
+
+              {maintenanceIsLive ? (
+                <button
+                  type="button"
+                  disabled={savingMaint}
+                  onClick={() => handleToggleMaintenance(false)}
+                  className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold px-5 py-3 rounded-xl shadow-lg shadow-emerald-600/20 inline-flex items-center gap-2 transition-colors"
+                >
+                  <Power className="w-4 h-4" />
+                  <span>{savingMaint ? 'চালু হচ্ছে...' : 'এখনই ওয়েবসাইট চালু করুন'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={savingMaint}
+                  onClick={() => handleToggleMaintenance(true)}
+                  className="bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs sm:text-sm font-extrabold px-5 py-3 rounded-xl shadow-lg shadow-red-600/25 inline-flex items-center gap-2 transition-colors"
+                >
+                  <Power className="w-4 h-4" />
+                  <span>{savingMaint ? 'টারমিনেট হচ্ছে...' : 'ওয়েবসাইট টারমিনেট চালু করুন'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Configuration Form */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Left 2 Cols: Bengali Message + Time Settings */}
+            <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 space-y-6 shadow-sm">
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                  কাজের ধরন সিলেক্ট করুন (বাংলা টেমপ্লেট)
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {MAINTENANCE_REASON_PRESETS.map((preset) => (
+                    <button
+                      key={preset.tag}
+                      type="button"
+                      onClick={() => {
+                        setMaintTag(preset.tag);
+                        setMaintTitle(preset.title);
+                        setMaintMessage(preset.message);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                        maintTag === preset.tag
+                          ? 'bg-[#f26522] text-white border-[#f26522]'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-[#f26522]'
+                      }`}
+                    >
+                      {preset.tag}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    ব্যাজ / কাজের নাম (Tag)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={maintTag}
+                    onChange={(e) => setMaintTag(e.target.value)}
+                    placeholder="যেমন: সিস্টেম আপডেট"
+                    className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl text-sm border border-transparent focus:border-[#f26522] outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    কাস্টম মেইনটেন্যান্স সময়কাল (মিনিট)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={43200}
+                    value={maintDurationMins}
+                    onChange={(e) => {
+                      const val = Math.max(1, Math.min(43200, Number(e.target.value) || 1));
+                      applyDurationPreset(val);
+                    }}
+                    className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl text-sm font-mono font-bold border border-transparent focus:border-[#f26522] outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  মেইনটেন্যান্স শিরোনাম (বাংলায়)
+                </label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={maintTitle}
+                  onChange={(e) => setMaintTitle(e.target.value)}
+                  placeholder="ওয়েবসাইট আপডেট ও রক্ষণাবেক্ষণের কাজ চলছে"
+                  className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl text-sm font-semibold border border-transparent focus:border-[#f26522] outline-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  ওয়েবসাইটে কী কাজ করা হচ্ছে (ভিজিটরদের জন্য মেসেজ)
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={1000}
+                  value={maintMessage}
+                  onChange={(e) => setMaintMessage(e.target.value)}
+                  placeholder="গ্রাহকদের আরও ভালো সেবা দেওয়ার জন্য ওয়েবসাইটে আপডেটের কাজ চলছে..."
+                  className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white p-3.5 rounded-xl text-sm border border-transparent focus:border-[#f26522] outline-none resize-none"
+                />
+              </div>
+
+              {/* Quick Duration Buttons */}
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                  কতক্ষণ বন্ধ থাকবে? (দ্রুত সময় সেট করুন)
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { label: '১৫ মিনিট', mins: 15 },
+                    { label: '৩০ মিনিট', mins: 30 },
+                    { label: '১ ঘণ্টা', mins: 60 },
+                    { label: '২ ঘণ্টা', mins: 120 },
+                    { label: '৬ ঘণ্টা', mins: 360 },
+                    { label: '১২ ঘণ্টা', mins: 720 },
+                    { label: '২৪ ঘণ্টা', mins: 1440 }
+                  ].map((d) => (
+                    <button
+                      key={d.mins}
+                      type="button"
+                      onClick={() => applyDurationPreset(d.mins)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                        maintDurationMins === d.mins
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-blue-500'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Exact Start & End Date-Time Pickers */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    কয়টা থেকে বন্ধ হবে (শুরুর সময়)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={maintStartInput}
+                    onChange={(e) => setMaintStartInput(e.target.value)}
+                    className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl text-xs font-mono font-semibold border border-transparent focus:border-blue-500 outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    কয়টা পর্যন্ত বন্ধ থাকবে (অটো চালুর সময়)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={maintEndInput}
+                    onChange={(e) => {
+                      setMaintEndInput(e.target.value);
+                      if (maintStartInput && e.target.value) {
+                        const diffMins = Math.round(
+                          (new Date(e.target.value).getTime() - new Date(maintStartInput).getTime()) / 60000
+                        );
+                        if (diffMins > 0) setMaintDurationMins(diffMins);
+                      }
+                    }}
+                    className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl text-xs font-mono font-semibold border border-transparent focus:border-blue-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 pt-2">
+                <button
+                  type="button"
+                  disabled={savingMaint}
+                  onClick={() => handleToggleMaintenance(true)}
+                  className="bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white font-extrabold text-xs sm:text-sm px-6 py-3.5 rounded-xl shadow-lg shadow-red-600/20 inline-flex items-center gap-2 transition-colors"
+                >
+                  <Wrench className="w-4 h-4" />
+                  <span>
+                    {maintenanceIsLive ? 'আপডেট ও কাউন্টডাউন সেভ করুন' : 'টারমিনেট চালু করুন ও কাউন্টডাউন শুরু করুন'}
+                  </span>
+                </button>
+
+                {maintenanceIsLive && (
+                  <button
+                    type="button"
+                    disabled={savingMaint}
+                    onClick={() => handleToggleMaintenance(false)}
+                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold text-xs sm:text-sm px-6 py-3.5 rounded-xl inline-flex items-center gap-2 transition-colors"
+                  >
+                    <Power className="w-4 h-4" />
+                    <span>মেইনটেন্যান্স বন্ধ করে সাইট চালু করুন</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Right Col: Live Card Preview */}
+            <div className="bg-[#0b0e14] text-white border border-slate-800 rounded-3xl p-6 space-y-5 flex flex-col justify-between">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400 font-semibold">লাইভ কাস্টমার ভিউ প্রিভিউ</span>
+                  <span className="px-2.5 py-1 rounded-lg bg-[#f26522]/15 text-[#ff8b54] font-bold">
+                    {maintTag || 'সিস্টেম আপডেট'}
+                  </span>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-[#121722] border border-white/10 space-y-2.5">
+                  <div className="text-base font-extrabold text-white leading-snug">
+                    {maintTitle || DEFAULT_MAINTENANCE_CONFIG.title}
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {maintMessage || DEFAULT_MAINTENANCE_CONFIG.message}
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-[#121722] border border-white/10 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">শুরু:</span>
+                    <span className="font-bold text-white">
+                      {maintStartInput ? formatBengaliDateTime(new Date(maintStartInput).toISOString()) : 'এখন থেকে'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">অটো চালু হবে:</span>
+                    <span className="font-bold text-emerald-400">
+                      {maintEndInput ? formatBengaliDateTime(new Date(maintEndInput).toISOString()) : 'নির্ধারিত নয়'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-400">মোট সময়কাল:</span>
+                    <span className="font-bold text-orange-300">
+                      {formatDurationLabel(maintDurationMins)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 leading-relaxed">
+                <strong>অটোমেটিক চালু সুবিধা:</strong> নির্ধারিত কাউন্টডাউন শেষ হওয়ার সাথে সাথে কোনো বাটনে চাপ দেওয়া ছাড়াই ওয়েবসাইট অটোমেটিক সবার জন্য খুলে যাবে। এডমিনরা যেকোনো সময় এডমিন প্যানেলে প্রবেশ করতে পারবেন।
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

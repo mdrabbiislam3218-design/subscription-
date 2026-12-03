@@ -99,6 +99,25 @@ service cloud.firestore {
         && (!('productType' in data) || data.productType in ['key', 'credentials', 'note']);
     }
 
+    function isValidMaintenance(data) {
+      return data.keys().hasAll([
+          'enabled', 'title', 'message', 'startsAt', 'endsAt', 'durationMinutes', 'updatedAt', 'updatedBy'
+        ])
+        && data.keys().hasOnly([
+          'enabled', 'title', 'message', 'reasonTag', 'startsAt', 'endsAt',
+          'durationMinutes', 'updatedAt', 'updatedBy'
+        ])
+        && data.enabled is bool
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.message is string && data.message.size() > 0 && data.message.size() <= 1000
+        && (!('reasonTag' in data) || (data.reasonTag is string && data.reasonTag.size() <= 100))
+        && data.startsAt is string && data.startsAt.size() <= 64
+        && data.endsAt is string && data.endsAt.size() <= 64
+        && data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 43200
+        && data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64
+        && data.updatedBy is string && data.updatedBy.size() <= 256;
+    }
+
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
@@ -141,6 +160,16 @@ service cloud.firestore {
       allow list: if true;
       allow create, update: if isAdmin() && isValidId(productId) && isValidProduct(incoming());
       allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'maintenance';
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && isValidId(settingId)
+        && settingId == 'maintenance'
+        && isValidMaintenance(incoming());
+      allow delete: if isAdmin() && isValidId(settingId) && settingId == 'maintenance';
     }
   }
 }
