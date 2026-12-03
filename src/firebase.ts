@@ -106,6 +106,7 @@ export {
   signOut,
   doc,
   getDoc,
+  getDocFromServer,
   setDoc,
   updateDoc,
   collection,

@@ -1,6 +1,8 @@
 import { MaintenanceConfig } from '../types';
 
 export const MAINTENANCE_STORAGE_KEY = 'netzenbd_site_maintenance';
+export const MAINTENANCE_PRODUCT_DOC_ID = 'site-maintenance-config';
+export const MAINTENANCE_PRODUCT_CATEGORY = '__site_maintenance__';
 
 export const DEFAULT_MAINTENANCE_CONFIG: MaintenanceConfig = {
   enabled: false,
@@ -14,6 +16,50 @@ export const DEFAULT_MAINTENANCE_CONFIG: MaintenanceConfig = {
   updatedAt: '',
   updatedBy: ''
 };
+
+export function maintenanceToProductPayload(config: MaintenanceConfig) {
+  return {
+    id: MAINTENANCE_PRODUCT_DOC_ID,
+    name: (config.title || DEFAULT_MAINTENANCE_CONFIG.title).slice(0, 200),
+    category: MAINTENANCE_PRODUCT_CATEGORY,
+    price: Math.min(43200, Math.max(0, Math.round(Number(config.durationMinutes) || 0))),
+    originalPrice: 0,
+    rating: 5,
+    reviewsCount: 0,
+    soldCount: 0,
+    image: (config.updatedAt || new Date().toISOString()).slice(0, 1024),
+    description: (config.message || DEFAULT_MAINTENANCE_CONFIG.message).slice(0, 1000),
+    badge: (config.reasonTag || DEFAULT_MAINTENANCE_CONFIG.reasonTag).slice(0, 64),
+    features: [(config.updatedBy || 'Admin').slice(0, 128)],
+    inStock: Boolean(config.enabled),
+    warranty: (config.startsAt || '').slice(0, 128),
+    deliveryType: (config.endsAt || '').slice(0, 64),
+    productType: 'note' as const
+  };
+}
+
+export function productPayloadToMaintenance(data: Record<string, any>): MaintenanceConfig {
+  return {
+    enabled: Boolean(data.inStock),
+    title: typeof data.name === 'string' && data.name ? data.name : DEFAULT_MAINTENANCE_CONFIG.title,
+    message:
+      typeof data.description === 'string' && data.description
+        ? data.description
+        : DEFAULT_MAINTENANCE_CONFIG.message,
+    reasonTag:
+      typeof data.badge === 'string' && data.badge
+        ? data.badge
+        : DEFAULT_MAINTENANCE_CONFIG.reasonTag,
+    startsAt: typeof data.warranty === 'string' ? data.warranty : '',
+    endsAt: typeof data.deliveryType === 'string' ? data.deliveryType : '',
+    durationMinutes: typeof data.price === 'number' ? data.price : 60,
+    updatedAt: typeof data.image === 'string' ? data.image : '',
+    updatedBy:
+      Array.isArray(data.features) && typeof data.features[0] === 'string'
+        ? data.features[0]
+        : 'Admin'
+  };
+}
 
 export const MAINTENANCE_REASON_PRESETS = [
   {
@@ -49,9 +95,15 @@ export function isMaintenanceCurrentlyActive(
   if (!config || !config.enabled) return false;
 
   const startMs = config.startsAt ? Date.parse(config.startsAt) : NaN;
+  const updatedMs = config.updatedAt ? Date.parse(config.updatedAt) : NaN;
   const endMs = config.endsAt ? Date.parse(config.endsAt) : NaN;
 
-  if (!Number.isNaN(startMs) && nowMs < startMs) {
+  // Only delay activation if admin intentionally scheduled >2 minutes after saving
+  const isExplicitFutureSchedule =
+    !Number.isNaN(startMs) &&
+    (Number.isNaN(updatedMs) || startMs - updatedMs > 120000);
+
+  if (isExplicitFutureSchedule && nowMs < startMs) {
     return false;
   }
   if (!Number.isNaN(endMs) && nowMs >= endMs) {

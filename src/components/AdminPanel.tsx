@@ -298,12 +298,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setSavingMaint(true);
     try {
       const res = await onSaveMaintenance(payload);
-      setStatusBanner({
-        type: 'success',
-        text: enableSiteTermination
-          ? `ওয়েবসাইট টারমিনেট (মেইনটেন্যান্স মোড) চালু হয়েছে! কাউন্টডাউন শেষ হলে (${formatBengaliDateTime(payload.endsAt)}) সাইট অটোমেটিক চালু হবে।${res.syncedRemote ? '' : ' (লোকাল প্রিভিউতে সংরক্ষিত)'}`
-          : 'ওয়েবসাইট এখন সম্পূর্ণ চালু আছে! সব ভিজিটর আবার স্টোর দেখতে পাচ্ছে।'
-      });
+      if (!res.syncedRemote) {
+        setStatusBanner({
+          type: 'error',
+          text: 'সার্ভারে গ্লোবাল সিঙ্ক করা যায়নি (অন্য ডিভাইসে কাজ করবে না)। অনুগ্রহ করে অনুমোদিত এডমিন Gmail দিয়ে পুনরায় লগইন করে আবার চেষ্টা করুন।'
+        });
+      } else {
+        setStatusBanner({
+          type: 'success',
+          text: enableSiteTermination
+            ? `ওয়েবসাইট টারমিনেট এখন সব ডিভাইসে চালু হয়েছে! এডমিন ছাড়া কেউ সাইট দেখতে পাবে না; কাউন্টডাউন শেষ হলে (${formatBengaliDateTime(payload.endsAt)}) সাইট অটোমেটিক চালু হবে।`
+            : 'ওয়েবসাইট এখন সব ডিভাইসে সম্পূর্ণ চালু আছে! সব ভিজিটর আবার স্টোর দেখতে পাচ্ছে।'
+        });
+      }
     } catch {
       setStatusBanner({
         type: 'error',

@@ -9,6 +9,7 @@ import {
   db,
   doc,
   getDoc,
+  getDocFromServer,
   setDoc,
   deleteDoc,
   collection,
@@ -40,10 +41,14 @@ import { ShieldCheck, Star, Headphones, Award, Zap, LogIn, User, Power, Eye } fr
 import { getOrderTimestampMs } from './utils/dateTime';
 import {
   DEFAULT_MAINTENANCE_CONFIG,
+  MAINTENANCE_PRODUCT_CATEGORY,
+  MAINTENANCE_PRODUCT_DOC_ID,
   MAINTENANCE_STORAGE_KEY,
   getCountdownParts,
   isMaintenanceCurrentlyActive,
-  isMaintenanceExpired
+  isMaintenanceExpired,
+  maintenanceToProductPayload,
+  productPayloadToMaintenance
 } from './utils/maintenance';
 
 function sortOrdersNewest(list: Order[]): Order[] {
@@ -113,6 +118,7 @@ export default function App() {
   });
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [previewMaintenance, setPreviewMaintenance] = useState<boolean>(false);
+  const [maintenanceChecked, setMaintenanceChecked] = useState<boolean>(false);
 
   const isAdmin = Boolean(user && isAdminEmail(user.email));
 
@@ -295,7 +301,7 @@ export default function App() {
     };
   }, [user, isAdmin]);
 
-  // Products real-time sync from Firestore merged with base catalog
+  // Products real-time sync from Firestore merged with base catalog (filtering out internal maintenance doc)
   useEffect(() => {
     const productsRef = collection(db, 'products');
     const unsubscribe = onSnapshot(
@@ -308,6 +314,12 @@ export default function App() {
         const remoteMap = new Map<string, Product>();
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as Product & { deleted?: boolean };
+          if (
+            docSnap.id === MAINTENANCE_PRODUCT_DOC_ID ||
+            data.category === MAINTENANCE_PRODUCT_CATEGORY
+          ) {
+            return;
+          }
           if (!data.deleted) {
             remoteMap.set(docSnap.id, data);
           }
@@ -332,31 +344,92 @@ export default function App() {
     }
   }, [darkMode]);
 
-  // Real-time Site Maintenance / Terminate config sync
+  // Real-time Site Maintenance / Terminate config sync across ALL devices
   useEffect(() => {
-    const maintRef = doc(db, 'settings', 'maintenance');
-    const unsubscribe = onSnapshot(
-      maintRef,
+    const applyMaintenance = (merged: MaintenanceConfig) => {
+      setMaintenanceConfig(merged);
+      setMaintenanceChecked(true);
+      try {
+        localStorage.setItem(MAINTENANCE_STORAGE_KEY, JSON.stringify(merged));
+      } catch {
+        // Ignore storage write error
+      }
+    };
+
+    const productMaintRef = doc(db, 'products', MAINTENANCE_PRODUCT_DOC_ID);
+    const settingsMaintRef = doc(db, 'settings', 'maintenance');
+
+    // Immediate server check on startup so new/incognito devices never flash the live site
+    const fallbackTimer = window.setTimeout(() => {
+      setMaintenanceChecked(true);
+    }, 1500);
+
+    getDocFromServer(productMaintRef)
+      .then((snap) => {
+        if (snap.exists()) {
+          applyMaintenance(productPayloadToMaintenance(snap.data()));
+        } else {
+          setMaintenanceChecked(true);
+        }
+      })
+      .catch(() => {
+        // Fallback to settings/maintenance if available
+        getDocFromServer(settingsMaintRef)
+          .then((snap) => {
+            if (snap.exists()) {
+              applyMaintenance({
+                ...DEFAULT_MAINTENANCE_CONFIG,
+                ...(snap.data() as Partial<MaintenanceConfig>)
+              });
+            }
+          })
+          .catch(() => {
+            // Silent fallback
+          })
+          .finally(() => {
+            setMaintenanceChecked(true);
+          });
+      })
+      .finally(() => {
+        window.clearTimeout(fallbackTimer);
+      });
+
+    // Live listener on products/site-maintenance-config (publicly readable by all devices)
+    const unsubProductMaint = onSnapshot(
+      productMaintRef,
       (docSnap) => {
         if (docSnap.exists()) {
-          const data = docSnap.data() as Partial<MaintenanceConfig>;
-          const merged: MaintenanceConfig = {
-            ...DEFAULT_MAINTENANCE_CONFIG,
-            ...data
-          };
-          setMaintenanceConfig(merged);
-          try {
-            localStorage.setItem(MAINTENANCE_STORAGE_KEY, JSON.stringify(merged));
-          } catch {
-            // Ignore storage write error
-          }
+          applyMaintenance(productPayloadToMaintenance(docSnap.data()));
+        } else {
+          setMaintenanceChecked(true);
         }
       },
       () => {
-        // Keep local cache if remote read is unavailable
+        setMaintenanceChecked(true);
       }
     );
-    return () => unsubscribe();
+
+    // Secondary listener on settings/maintenance (for future rules deployments)
+    const unsubSettingsMaint = onSnapshot(
+      settingsMaintRef,
+      (docSnap) => {
+        if (docSnap.exists()) {
+          applyMaintenance({
+            ...DEFAULT_MAINTENANCE_CONFIG,
+            ...(docSnap.data() as Partial<MaintenanceConfig>)
+          });
+        }
+      },
+      () => {
+        // Ignore if settings collection rule is not yet deployed
+      }
+    );
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      unsubProductMaint();
+      unsubSettingsMaint();
+    };
   }, []);
 
   // 1-second live tick for maintenance countdown and automatic site resumption
@@ -387,8 +460,14 @@ export default function App() {
     }
 
     if (isAdmin) {
+      setDoc(
+        doc(db, 'products', MAINTENANCE_PRODUCT_DOC_ID),
+        stripUndefined(maintenanceToProductPayload(resumedConfig))
+      ).catch(() => {
+        // Silent fallback
+      });
       setDoc(doc(db, 'settings', 'maintenance'), stripUndefined(resumedConfig)).catch(() => {
-        // Silent fallback if remote update is restricted
+        // Silent fallback if settings rule is not deployed
       });
     }
   }, [maintenanceConfig, nowMs, isAdmin]);
@@ -646,6 +725,7 @@ export default function App() {
   ): Promise<{ syncedRemote: boolean }> => {
     const cleanConfig = stripUndefined(nextConfig);
     setMaintenanceConfig(cleanConfig);
+    setMaintenanceChecked(true);
     setNowMs(Date.now());
     if (!cleanConfig.enabled) {
       setPreviewMaintenance(false);
@@ -656,12 +736,25 @@ export default function App() {
       // Ignore storage write error
     }
 
+    let syncedRemote = false;
+    try {
+      await setDoc(
+        doc(db, 'products', MAINTENANCE_PRODUCT_DOC_ID),
+        stripUndefined(maintenanceToProductPayload(cleanConfig))
+      );
+      syncedRemote = true;
+    } catch {
+      // Check fallback settings doc below
+    }
+
     try {
       await setDoc(doc(db, 'settings', 'maintenance'), cleanConfig);
-      return { syncedRemote: true };
+      syncedRemote = true;
     } catch {
-      return { syncedRemote: false };
+      // Keep syncedRemote status from primary doc
     }
+
+    return { syncedRemote };
   };
 
   const maintenanceActive = isMaintenanceCurrentlyActive(maintenanceConfig, nowMs);
@@ -670,6 +763,15 @@ export default function App() {
     maintenanceConfig.endsAt,
     nowMs
   );
+
+  if (!maintenanceChecked && !isAdmin) {
+    return (
+      <div className="min-h-screen bg-[#0b0e14] text-white flex flex-col items-center justify-center gap-4 px-4">
+        <BrandLogo size="lg" />
+        <div className="text-sm font-bold text-slate-300">Net Zen Bd লোড হচ্ছে...</div>
+      </div>
+    );
+  }
 
   if ((maintenanceActive && !isAdmin) || (previewMaintenance && isAdmin)) {
     return (
