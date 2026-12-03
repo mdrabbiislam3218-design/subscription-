@@ -13,9 +13,13 @@ import {
   Smartphone,
   LogIn,
   AlertCircle,
-  CheckCircle2
+  CheckCircle2,
+  Download,
+  Receipt
 } from 'lucide-react';
 import { formatDhakaDateTime } from '../utils/dateTime';
+import { OrderReceiptModal } from './OrderReceiptModal';
+import { downloadReceiptImage } from '../utils/receiptGenerator';
 
 export const BKASH_PERSONAL_NUMBER = '01307789447';
 
@@ -56,6 +60,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
+  const [receiptOpen, setReceiptOpen] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -592,6 +597,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </div>
 
               <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setReceiptOpen(true)}
+                    className="bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white font-semibold py-3 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Receipt className="w-4 h-4 text-[#f26522]" />
+                    <span>View Cash Memo</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadReceiptImage(createdOrder)}
+                    className="bg-[#f26522] hover:bg-[#dc5516] text-white font-bold py-3 rounded-xl text-xs shadow-md flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Download Receipt</span>
+                  </button>
+                </div>
                 <button
                   onClick={() => {
                     setStep('cart');
@@ -695,6 +718,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           </div>
         )}
       </div>
+
+      <OrderReceiptModal
+        order={receiptOpen ? createdOrder : null}
+        onClose={() => setReceiptOpen(false)}
+      />
     </div>
   );
 };

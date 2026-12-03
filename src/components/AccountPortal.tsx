@@ -16,9 +16,13 @@ import {
   RefreshCw,
   XCircle,
   Eye,
-  EyeOff
+  EyeOff,
+  Receipt,
+  Download
 } from 'lucide-react';
 import { formatOrderDateTime } from '../utils/dateTime';
+import { OrderReceiptModal } from './OrderReceiptModal';
+import { downloadReceiptImage } from '../utils/receiptGenerator';
 
 interface AccountPortalProps {
   user: any;
@@ -40,6 +44,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
   const [activeTab, setActiveTab] = useState<'keys' | 'orders' | 'profile'>('keys');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
 
   const handleCopy = (keyText: string) => {
     navigator.clipboard.writeText(keyText);
@@ -280,7 +285,25 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
                         </>
                       )}
                     </div>
-                    <span>{formatOrderDateTime(order)}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>{formatOrderDateTime(order)}</span>
+                      <button
+                        type="button"
+                        onClick={() => setReceiptOrder(order)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Receipt className="w-3 h-3 text-[#f26522]" />
+                        <span>Memo</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadReceiptImage(order)}
+                        className="px-2.5 py-1 rounded-lg bg-[#f26522] hover:bg-[#dc5516] text-white font-bold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Receipt</span>
+                      </button>
+                    </div>
                   </div>
 
                   {order.status === 'Completed' && order.licenseKeys && order.licenseKeys.length > 0 ? (
@@ -435,10 +458,30 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
                   </div>
                 </div>
 
-                <div className="text-left sm:text-right">
-                  <div className="text-xs text-slate-500">Total Amount</div>
-                  <div className="text-lg font-extrabold text-blue-600 tabular-nums">
-                    ৳{order.totalAmount.toLocaleString()}
+                <div className="flex flex-col sm:items-end gap-2">
+                  <div className="text-left sm:text-right">
+                    <div className="text-xs text-slate-500">Total Amount</div>
+                    <div className="text-lg font-extrabold text-blue-600 tabular-nums">
+                      ৳{order.totalAmount.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setReceiptOrder(order)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Receipt className="w-3.5 h-3.5 text-[#f26522]" />
+                      <span>View Memo</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadReceiptImage(order)}
+                      className="px-3 py-1.5 rounded-lg bg-[#f26522] hover:bg-[#dc5516] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Receipt</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -495,6 +538,8 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
           </div>
         </div>
       )}
+
+      <OrderReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} />
     </div>
   );
 };

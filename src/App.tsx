@@ -617,31 +617,40 @@ export default function App() {
       {/* Main Content Router */}
       <main className="flex-1 pb-20 md:pb-12">
         {currentTab === 'shop' && (
-          <div id="product-catalog" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-10 pt-6">
-            {/* Category Filter Controls */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-              {CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setSelectedCategory(cat)}
-                  className={`px-5 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
-                    selectedCategory === cat
-                      ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
-                      : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-blue-500'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
-
-            {/* Live Animated Storefront Banner */}
+          <>
+            {/* Full-Width Animated Hero, Best Sellers, Product Marquee & Shop by Category */}
             <StorefrontBanner
+              products={productsList}
+              selectedCategory={selectedCategory}
               onSelectCategory={setSelectedCategory}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              onSelectProduct={setSelectedProduct}
               onOpenWhatsApp={() => setWhatsappOpen(true)}
+              onScrollToCatalog={() =>
+                document.getElementById('product-catalog')?.scrollIntoView({ behavior: 'smooth' })
+              }
             />
 
-            {/* Products Grid */}
+            <div id="product-catalog" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 pt-8">
+              {/* Category Filter Controls */}
+              <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+                {CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`px-5 py-2.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all ${
+                      selectedCategory === cat
+                        ? 'bg-[#f26522] text-white shadow-md shadow-orange-500/20'
+                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-[#f26522]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              {/* Products Grid */}
             <div className="space-y-6">
               <div className="flex items-center justify-between">
                 <div>
@@ -773,6 +782,7 @@ export default function App() {
               </div>
             </div>
           </div>
+          </>
         )}
 
         {currentTab === 'reseller' && (

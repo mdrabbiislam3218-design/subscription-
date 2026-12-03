@@ -11,9 +11,13 @@ import {
   RefreshCw,
   XCircle,
   Eye,
-  EyeOff
+  EyeOff,
+  Receipt,
+  Download
 } from 'lucide-react';
 import { formatOrderDateTime } from '../utils/dateTime';
+import { OrderReceiptModal } from './OrderReceiptModal';
+import { downloadReceiptImage } from '../utils/receiptGenerator';
 
 interface OrdersPortalProps {
   orders: Order[];
@@ -23,6 +27,7 @@ interface OrdersPortalProps {
 export const OrdersPortal: React.FC<OrdersPortalProps> = ({ orders, onShopMore }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [revealedPasswords, setRevealedPasswords] = useState<Record<string, boolean>>({});
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
 
   const handleCopy = (keyText: string) => {
     navigator.clipboard.writeText(keyText);
@@ -137,10 +142,30 @@ export const OrdersPortal: React.FC<OrdersPortalProps> = ({ orders, onShopMore }
                   </div>
                 </div>
 
-                <div className="text-left sm:text-right">
-                  <div className="text-xs text-slate-500">Total Amount</div>
-                  <div className="text-xl font-extrabold text-blue-600 dark:text-blue-400 tabular-nums">
-                    ৳{order.totalAmount.toLocaleString()}
+                <div className="flex flex-col sm:items-end gap-2">
+                  <div className="text-left sm:text-right">
+                    <div className="text-xs text-slate-500">Total Amount</div>
+                    <div className="text-xl font-extrabold text-blue-600 dark:text-blue-400 tabular-nums">
+                      ৳{order.totalAmount.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setReceiptOrder(order)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Receipt className="w-3.5 h-3.5 text-[#f26522]" />
+                      <span>View Memo</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadReceiptImage(order)}
+                      className="px-3 py-1.5 rounded-lg bg-[#f26522] hover:bg-[#dc5516] text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-xs"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download Receipt</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -259,6 +284,8 @@ export const OrdersPortal: React.FC<OrdersPortalProps> = ({ orders, onShopMore }
           ))}
         </div>
       )}
+
+      <OrderReceiptModal order={receiptOrder} onClose={() => setReceiptOrder(null)} />
     </div>
   );
 };

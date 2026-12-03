@@ -1,28 +1,36 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import {
   ShieldCheck,
-  Star,
-  ChevronLeft,
-  ChevronRight,
-  Sparkles,
-  Globe,
+  Search,
   MessageCircle,
-  ZoomIn,
   X,
   CheckCircle2,
   ArrowRight,
-  Award
+  Award,
+  Sparkles,
+  Monitor,
+  FileSpreadsheet,
+  Bot,
+  Shield,
+  Tv,
+  Layers,
+  Briefcase
 } from 'lucide-react';
 import certificateImg from '../assets/images/netzen_bd_certificate_1795325413871.jpg';
-import { BrandLogo } from './BrandLogo';
+import { Product } from '../types';
+import { CATEGORIES } from '../data';
 
 interface StorefrontBannerProps {
+  products: Product[];
+  selectedCategory: string;
   onSelectCategory: (category: string) => void;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  onSelectProduct: (product: Product) => void;
   onOpenWhatsApp: () => void;
+  onScrollToCatalog: () => void;
 }
-
-const SLIDE_DURATION_MS = 6000;
 
 const BangladeshEmblem: React.FC<{ className?: string }> = ({ className = 'w-8 h-8' }) => (
   <svg
@@ -33,15 +41,17 @@ const BangladeshEmblem: React.FC<{ className?: string }> = ({ className = 'w-8 h
     className={className}
   >
     <circle cx="32" cy="32" r="30" fill="#006A4E" stroke="#D4AF37" strokeWidth="2.5" />
-    <circle cx="32" cy="32" r="24" fill="none" stroke="#FFFFFF" strokeOpacity="0.28" strokeWidth="1" strokeDasharray="3 2" />
-    <circle cx="29.5" cy="32" r="12.5" fill="#F42A41" />
-    <path
-      d="M42 21L46 25M46 21L42 25"
-      stroke="#FDE68A"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      opacity="0.7"
+    <circle
+      cx="32"
+      cy="32"
+      r="24"
+      fill="none"
+      stroke="#FFFFFF"
+      strokeOpacity="0.28"
+      strokeWidth="1"
+      strokeDasharray="3 2"
     />
+    <circle cx="29.5" cy="32" r="12.5" fill="#F42A41" />
     <path
       d="M27.5 32.5L30.5 35.5L37 28.5"
       stroke="#FFFFFF"
@@ -52,25 +62,43 @@ const BangladeshEmblem: React.FC<{ className?: string }> = ({ className = 'w-8 h
   </svg>
 );
 
+const CATEGORY_ICONS: Record<string, React.ReactNode> = {
+  Windows: <Monitor className="w-4 h-4 text-blue-600 dark:text-blue-400" />,
+  'Microsoft Office': <FileSpreadsheet className="w-4 h-4 text-orange-600 dark:text-orange-400" />,
+  'AI Subscriptions': <Bot className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+  'VPN & Security': <Shield className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />,
+  'Streaming & Social': <Tv className="w-4 h-4 text-pink-600 dark:text-pink-400" />,
+  Productivity: <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+  Professional: <Briefcase className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+};
+
+const TRENDING_TERMS = [
+  'Microsoft Office',
+  'ChatGPT Plus',
+  'Windows 11 Pro',
+  'Claude Pro',
+  'Canva Pro',
+  'VPN'
+];
+
 export const StorefrontBanner: React.FC<StorefrontBannerProps> = ({
+  products,
+  selectedCategory,
   onSelectCategory,
-  onOpenWhatsApp
+  searchQuery,
+  onSearchChange,
+  onSelectProduct,
+  onOpenWhatsApp,
+  onScrollToCatalog
 }) => {
-  const [activeSlide, setActiveSlide] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
+  const [heroSearch, setHeroSearch] = useState(searchQuery);
   const [certificateModalOpen, setCertificateModalOpen] = useState(false);
   const [certImgError, setCertImgError] = useState(false);
   const shouldReduceMotion = useReducedMotion();
 
-  const totalSlides = 3;
-
   useEffect(() => {
-    if (isPaused || shouldReduceMotion || certificateModalOpen) return;
-    const timer = setInterval(() => {
-      setActiveSlide((prev) => (prev + 1) % totalSlides);
-    }, SLIDE_DURATION_MS);
-    return () => clearInterval(timer);
-  }, [isPaused, shouldReduceMotion, certificateModalOpen]);
+    setHeroSearch(searchQuery);
+  }, [searchQuery]);
 
   useEffect(() => {
     if (!certificateModalOpen) return;
@@ -81,535 +109,357 @@ export const StorefrontBanner: React.FC<StorefrontBannerProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [certificateModalOpen]);
 
-  const handlePrev = () => {
-    setActiveSlide((prev) => (prev - 1 + totalSlides) % totalSlides);
+  const bestSellers = useMemo(() => {
+    const preferredIds = ['office-365-1yr', 'office-365-5dev', 'chatgpt-plus', 'win-11-pro'];
+    const picked: Product[] = [];
+    for (const id of preferredIds) {
+      const found = products.find((p) => p.id === id);
+      if (found) picked.push(found);
+    }
+    for (const p of products) {
+      if (picked.length >= 4) break;
+      if (!picked.some((item) => item.id === p.id)) picked.push(p);
+    }
+    return picked.slice(0, 4);
+  }, [products]);
+
+  const marqueeItems = useMemo(() => {
+    const base = products.length > 0 ? products : [];
+    return [...base, ...base];
+  }, [products]);
+
+  const categoryCards = useMemo(() => {
+    return CATEGORIES.filter((cat) => cat !== 'All Products').map((cat) => ({
+      name: cat,
+      count: products.filter((p) => p.category === cat).length,
+      icon: CATEGORY_ICONS[cat] || <Sparkles className="w-4 h-4 text-blue-600" />
+    }));
+  }, [products]);
+
+  const handleHeroSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onSelectCategory('All Products');
+    onSearchChange(heroSearch.trim());
+    onScrollToCatalog();
   };
 
-  const handleNext = () => {
-    setActiveSlide((prev) => (prev + 1) % totalSlides);
+  const handleTrendingClick = (term: string) => {
+    setHeroSearch(term);
+    onSelectCategory('All Products');
+    onSearchChange(term);
+    onScrollToCatalog();
   };
 
   return (
     <>
+      {/* Full-Bleed Dark Animated Storefront Hero (Matching Reference Video) */}
       <section
-        aria-label="Net Zen Bd Featured Storefront Banner"
-        onMouseEnter={() => setIsPaused(true)}
-        onMouseLeave={() => setIsPaused(false)}
-        className="relative overflow-hidden rounded-3xl border border-blue-200/80 dark:border-slate-800 bg-gradient-to-br from-[#EDF5FF] via-white to-[#D8E8FF] dark:from-[#0B132B] dark:via-[#111E3D] dark:to-[#091226] shadow-xl shadow-blue-950/5 dark:shadow-black/40"
+        aria-label="Net Zen Bd Featured Storefront"
+        className="relative overflow-hidden bg-[#0c0f15] text-white border-b border-white/10"
       >
-        {/* Subtle Architectural Grid Overlay */}
+        {/* Subtle Warm Ambient Glow */}
         <div
           aria-hidden="true"
-          className="absolute inset-0 opacity-[0.35] dark:opacity-[0.14] pointer-events-none"
-          style={{
-            backgroundImage:
-              'radial-gradient(rgba(37, 99, 235, 0.22) 1px, transparent 1px)',
-            backgroundSize: '22px 22px'
-          }}
+          className="absolute -top-32 left-1/4 w-[460px] h-[460px] rounded-full bg-[#f26522]/12 blur-[130px] pointer-events-none"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute -bottom-32 right-1/4 w-[420px] h-[420px] rounded-full bg-blue-600/12 blur-[130px] pointer-events-none"
         />
 
-        {/* Live Animated Ambient Orbs & Silk Sheen (Compositor-Only Transforms/Opacity) */}
-        {!shouldReduceMotion && (
-          <>
-            <motion.div
-              aria-hidden="true"
-              animate={{ x: [0, 36, 0], y: [0, -18, 0], opacity: [0.45, 0.72, 0.45] }}
-              transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute -top-28 -left-20 w-96 h-96 rounded-full bg-sky-400/25 dark:bg-blue-500/20 blur-3xl pointer-events-none"
-            />
-            <motion.div
-              aria-hidden="true"
-              animate={{ x: [0, -32, 0], y: [0, 22, 0], opacity: [0.35, 0.65, 0.35] }}
-              transition={{ duration: 11, repeat: Infinity, ease: 'easeInOut' }}
-              className="absolute -bottom-28 -right-16 w-[26rem] h-[26rem] rounded-full bg-emerald-400/15 dark:bg-indigo-500/20 blur-3xl pointer-events-none"
-            />
-            <motion.div
-              aria-hidden="true"
-              animate={{ x: ['-130%', '240%'] }}
-              transition={{ duration: 7, repeat: Infinity, repeatDelay: 3, ease: 'easeInOut' }}
-              className="absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-white/55 dark:via-white/5 to-transparent skew-x-[-18deg] pointer-events-none"
-            />
-          </>
-        )}
+        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-8 space-y-8">
+          {/* Top Status Pill & BD Verified Certificate Button */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.06] border border-white/10 text-[11px] font-medium text-slate-300">
+              <span className="w-2 h-2 rounded-full bg-[#f26522] animate-pulse" />
+              <span>Genuine licenses · Verified delivery via bKash</span>
+            </div>
 
-        {/* Bottom Architectural Wave */}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 1200 120"
-          preserveAspectRatio="none"
-          className="absolute bottom-0 left-0 right-0 w-full h-16 sm:h-24 text-blue-600/[0.08] dark:text-blue-400/[0.08] pointer-events-none"
-        >
-          <path
-            d="M0,68 C220,122 470,12 730,66 C980,118 1110,44 1200,56 L1200,120 L0,120 Z"
-            fill="currentColor"
-          />
-        </svg>
-
-        {/* Slides Viewport */}
-        <div className="relative z-10 min-h-[290px] sm:min-h-[310px] px-5 py-6 sm:px-10 sm:py-8 flex items-center">
-          <AnimatePresence mode="wait">
-            {activeSlide === 0 && (
-              <motion.div
-                key="slide-0"
-                initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, x: 18 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, x: -18 }}
-                transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-                className="w-full grid grid-cols-1 lg:grid-cols-12 items-center gap-6 lg:gap-5"
-              >
-                {/* Left Column: 3D Stepped Studio Pedestal with Floating Software Showcase */}
-                <div className="hidden md:flex lg:col-span-4 flex-col items-center justify-center relative">
-                  <div className="relative flex items-end justify-center gap-2.5 z-10 pt-2">
-                    <motion.div
-                      animate={shouldReduceMotion ? undefined : { y: [0, -8, 0] }}
-                      transition={{ duration: 3.4, repeat: Infinity, ease: 'easeInOut' }}
-                      whileHover={shouldReduceMotion ? undefined : { scale: 1.06 }}
-                      className="w-20 h-20 rounded-2xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-lg bg-white dark:bg-slate-800 -rotate-3"
-                    >
-                      <img
-                        src="/assets/products/win-11-pro.webp"
-                        alt="Windows 11 Pro"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    </motion.div>
-
-                    <motion.div
-                      animate={shouldReduceMotion ? undefined : { y: [0, -12, 0] }}
-                      transition={{ duration: 4.1, repeat: Infinity, ease: 'easeInOut', delay: 0.35 }}
-                      whileHover={shouldReduceMotion ? undefined : { scale: 1.06 }}
-                      className="w-24 h-24 rounded-2xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-2xl bg-white dark:bg-slate-800 z-10"
-                    >
-                      <img
-                        src="/assets/products/chatgpt-plus.jpg"
-                        alt="ChatGPT Plus"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    </motion.div>
-
-                    <motion.div
-                      animate={shouldReduceMotion ? undefined : { y: [0, -7, 0] }}
-                      transition={{ duration: 3.7, repeat: Infinity, ease: 'easeInOut', delay: 0.7 }}
-                      whileHover={shouldReduceMotion ? undefined : { scale: 1.06 }}
-                      className="w-20 h-20 rounded-2xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-lg bg-white dark:bg-slate-800 rotate-3"
-                    >
-                      <img
-                        src="/assets/products/office-2024.webp"
-                        alt="Office 2024 LTSC"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    </motion.div>
-                  </div>
-
-                  {/* Architectural Stepped Studio Pedestal */}
-                  <div className="mt-3 w-64 space-y-1">
-                    <div className="mx-auto w-56 h-2.5 rounded-t-xl bg-gradient-to-r from-blue-500/20 via-white to-blue-500/20 dark:from-blue-500/30 dark:via-slate-700 dark:to-blue-500/30 border-t border-white/80 dark:border-slate-600/50" />
-                    <div className="px-4 py-2 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-blue-100 dark:border-slate-700 shadow-md flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <BrandLogo size="sm" />
-                        <span className="text-xs font-extrabold text-slate-900 dark:text-white tracking-tight">
-                          Net Zen Bd
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                        BD Verified
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Center Column: Brand Identity + Bangladesh Verified Official Seal */}
-                <div className="lg:col-span-5 text-center space-y-3">
-                  {/* Top Header Lockup */}
-                  <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
-                    <div className="flex items-center gap-2 font-extrabold text-slate-900 dark:text-white">
-                      <BrandLogo size="md" />
-                      <span>
-                        Net Zen <span className="text-blue-600 dark:text-blue-400">Bd</span>
-                      </span>
-                    </div>
-                    <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-                      |
-                    </span>
-                    <div className="flex items-center gap-1.5 font-bold">
-                      <div className="flex items-center gap-0.5 text-amber-500">
-                        {[...Array(5)].map((_, i) => (
-                          <Star key={i} className="w-3 h-3 fill-current" />
-                        ))}
-                      </div>
-                      <span className="text-slate-700 dark:text-slate-200 tabular-nums">
-                        4.9/5 Authentic
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Hero Brand Title */}
-                  <div className="space-y-1">
-                    <p className="text-[11px] font-bold tracking-[0.22em] text-slate-500 dark:text-slate-400">
-                      WELCOME TO
-                    </p>
-                    <h1 className="text-3xl sm:text-4xl lg:text-[2.75rem] font-black tracking-tight text-slate-900 dark:text-white leading-none">
-                      Net Zen <span className="text-blue-600 dark:text-blue-400">Bd</span>
-                    </h1>
-                    <p className="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300">
-                      Your Trusted Digital Partner ·{' '}
-                      <span className="font-mono font-bold text-blue-700 dark:text-blue-300">
-                        netzenubscription.shop
-                      </span>
-                    </p>
-                  </div>
-
-                  {/* Signature Bangladesh Verified Trust Frame */}
-                  <div className="inline-flex items-center gap-3 bg-white/95 dark:bg-slate-900/90 border border-emerald-200 dark:border-emerald-800/60 px-4 py-2.5 rounded-2xl shadow-sm">
-                    <motion.div
-                      animate={shouldReduceMotion ? undefined : { rotate: [0, 4, -4, 0] }}
-                      transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
-                      className="shrink-0"
-                    >
-                      <BangladeshEmblem className="w-9 h-9" />
-                    </motion.div>
-                    <div className="text-left leading-tight">
-                      <div className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <span>Verified from Bangladesh</span>
-                        <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      </div>
-                      <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                        বাংলাদেশ থেকে ভেরিফাইড অথেন্টিক ডিজিটাল স্টোর
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 pt-0.5 tabular-nums">
-                        bKash Personal: 01307789447
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Mobile / Tablet Quick Certificate & Catalog Actions */}
-                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => onSelectCategory('All Products')}
-                      className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2 rounded-xl shadow-md shadow-blue-600/20 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                    >
-                      <span>Browse Store</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCertificateModalOpen(true)}
-                      className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:border-emerald-500 text-slate-800 dark:text-slate-200 text-xs font-bold px-4 py-2 rounded-xl transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                    >
-                      <Award className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>View BD Certificate</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Right Column: Official Bangladesh Digital Verification Certificate with Live Floating & Foil Sheen Animation */}
-                <div className="hidden lg:flex lg:col-span-3 justify-center">
-                  <motion.button
-                    type="button"
-                    onClick={() => setCertificateModalOpen(true)}
-                    aria-label="Inspect Official Bangladesh Verification Certificate for Net Zen Bd"
-                    animate={
-                      shouldReduceMotion
-                        ? undefined
-                        : { y: [0, -7, 0], rotate: [2.5, 4.5, 2.5] }
-                    }
-                    transition={{ duration: 5.5, repeat: Infinity, ease: 'easeInOut' }}
-                    whileHover={shouldReduceMotion ? undefined : { scale: 1.05, rotate: 0 }}
-                    className="group relative w-44 aspect-[3/4] rounded-xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-2xl shadow-blue-950/15 bg-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
-                  >
-                    {!certImgError ? (
-                      <img
-                        src={certificateImg}
-                        alt="Verified Digital Commerce Bangladesh Certificate for Net Zen Bd"
-                        referrerPolicy="no-referrer"
-                        onError={() => setCertImgError(true)}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full p-3 flex flex-col items-center justify-center text-center bg-gradient-to-b from-slate-50 to-blue-50">
-                        <BangladeshEmblem className="w-10 h-10 mb-2" />
-                        <p className="text-[11px] font-black text-slate-900">Net Zen Bd</p>
-                        <p className="text-[9px] text-emerald-700 font-bold">
-                          Bangladesh Verified
-                        </p>
-                      </div>
-                    )}
-
-                    {/* Holographic Light Glint Animation across Certificate */}
-                    {!shouldReduceMotion && (
-                      <motion.div
-                        aria-hidden="true"
-                        animate={{ x: ['-150%', '220%'] }}
-                        transition={{
-                          duration: 2.8,
-                          repeat: Infinity,
-                          repeatDelay: 3.5,
-                          ease: 'easeInOut'
-                        }}
-                        className="absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/45 to-transparent skew-x-[-22deg] pointer-events-none"
-                      />
-                    )}
-
-                    {/* Subtle Hover Inspection Scrim */}
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 via-slate-950/40 to-transparent p-2.5 flex items-center justify-between text-white opacity-90 group-hover:opacity-100 transition-opacity">
-                      <span className="text-[10px] font-bold tracking-tight">
-                        BD Verified Cert
-                      </span>
-                      <ZoomIn className="w-3.5 h-3.5" />
-                    </div>
-                  </motion.button>
-                </div>
-              </motion.div>
-            )}
-
-            {activeSlide === 1 && (
-              <motion.div
-                key="slide-1"
-                initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, x: 18 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, x: -18 }}
-                transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-                className="w-full grid grid-cols-1 lg:grid-cols-12 items-center gap-6"
-              >
-                <div className="lg:col-span-7 space-y-3.5 text-center lg:text-left">
-                  <div className="inline-flex items-center gap-2 text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                    <BangladeshEmblem className="w-5 h-5" />
-                    <span>Verified from Bangladesh · Premium AI Subscriptions</span>
-                  </div>
-
-                  <h2 className="text-2xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tight text-balance">
-                    ChatGPT Plus, Claude Pro &amp; Gemini AI
-                  </h2>
-
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl mx-auto lg:mx-0">
-                    Authentic AI accounts &amp; workspaces starting at{' '}
-                    <strong className="text-blue-600 dark:text-blue-400 tabular-nums">৳300</strong>.
-                    Verified Bangladesh merchant with manual bKash checkout (
-                    <span className="font-mono font-bold tabular-nums">01307789447</span>) at{' '}
-                    <span className="font-mono font-semibold">netzenubscription.shop</span>.
-                  </p>
-
-                  <div className="pt-1 flex flex-wrap items-center justify-center lg:justify-start gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onSelectCategory('AI Subscriptions')}
-                      className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-md shadow-blue-600/20 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>Explore AI Subscriptions</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onOpenWhatsApp}
-                      className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold px-4 py-2.5 rounded-xl hover:border-emerald-500 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>WhatsApp: 01307789447</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCertificateModalOpen(true)}
-                      className="bg-white/80 dark:bg-slate-800/80 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-400 text-xs font-bold px-3.5 py-2.5 rounded-xl hover:border-emerald-500 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Award className="w-3.5 h-3.5" />
-                      <span>BD Certificate</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="hidden md:flex lg:col-span-5 items-center justify-center gap-4">
-                  <motion.div
-                    animate={shouldReduceMotion ? undefined : { y: [0, -9, 0] }}
-                    transition={{ duration: 3.5, repeat: Infinity, ease: 'easeInOut' }}
-                    whileHover={shouldReduceMotion ? undefined : { scale: 1.05 }}
-                    className="w-28 h-28 rounded-2xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-xl bg-white"
-                  >
-                    <img
-                      src="/assets/products/chatgpt-plus.jpg"
-                      alt="ChatGPT Plus"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </motion.div>
-                  <motion.div
-                    animate={shouldReduceMotion ? undefined : { y: [0, 9, 0] }}
-                    transition={{ duration: 3.9, repeat: Infinity, ease: 'easeInOut' }}
-                    whileHover={shouldReduceMotion ? undefined : { scale: 1.05 }}
-                    className="w-32 h-32 rounded-2xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-2xl bg-white z-10"
-                  >
-                    <img
-                      src="/assets/products/claude-pro-1m.jpg"
-                      alt="Claude Pro"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </motion.div>
-                  <motion.div
-                    animate={shouldReduceMotion ? undefined : { y: [0, -7, 0] }}
-                    transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
-                    whileHover={shouldReduceMotion ? undefined : { scale: 1.05 }}
-                    className="w-28 h-28 rounded-2xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-xl bg-white"
-                  >
-                    <img
-                      src="/assets/products/gemini-ai-plus.webp"
-                      alt="Gemini Pro"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </motion.div>
-                </div>
-              </motion.div>
-            )}
-
-            {activeSlide === 2 && (
-              <motion.div
-                key="slide-2"
-                initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, x: 18 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, x: -18 }}
-                transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-                className="w-full grid grid-cols-1 lg:grid-cols-12 items-center gap-6"
-              >
-                <div className="lg:col-span-7 space-y-3.5 text-center lg:text-left">
-                  <div className="inline-flex items-center gap-2 text-xs font-bold text-[#E2136E] dark:text-pink-400">
-                    <Globe className="w-4 h-4" />
-                    <span>netzenubscription.shop · Verified Bangladesh Software Store</span>
-                  </div>
-
-                  <h2 className="text-2xl sm:text-4xl font-black text-slate-900 dark:text-white tracking-tight text-balance">
-                    Genuine Windows 11 Pro &amp; Office 2024
-                  </h2>
-
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl mx-auto lg:mx-0">
-                    Official retail activation keys &amp; Microsoft 365 accounts with warranty. Pay
-                    safely via bKash Personal (
-                    <strong className="font-mono tabular-nums">01307789447</strong>), submit your
-                    TrxID, and receive verified credentials directly in your account.
-                  </p>
-
-                  <div className="pt-1 flex flex-wrap items-center justify-center lg:justify-start gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onSelectCategory('Windows')}
-                      className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-5 py-2.5 rounded-xl shadow-md shadow-blue-600/20 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      Windows Keys
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSelectCategory('Microsoft Office')}
-                      className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-bold px-4 py-2.5 rounded-xl hover:border-blue-500 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      Microsoft Office Suites
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCertificateModalOpen(true)}
-                      className="bg-white/80 dark:bg-slate-800/80 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-400 text-xs font-bold px-3.5 py-2.5 rounded-xl hover:border-emerald-500 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Award className="w-3.5 h-3.5" />
-                      <span>Verified Certificate</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="hidden md:flex lg:col-span-5 items-center justify-center gap-4">
-                  <motion.div
-                    animate={shouldReduceMotion ? undefined : { y: [0, -8, 0] }}
-                    transition={{ duration: 3.6, repeat: Infinity, ease: 'easeInOut' }}
-                    whileHover={shouldReduceMotion ? undefined : { scale: 1.05 }}
-                    className="w-28 h-28 rounded-2xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-xl bg-white"
-                  >
-                    <img
-                      src="/assets/products/win-11-pro.webp"
-                      alt="Windows 11 Pro"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </motion.div>
-                  <motion.div
-                    animate={shouldReduceMotion ? undefined : { y: [0, 8, 0] }}
-                    transition={{ duration: 3.9, repeat: Infinity, ease: 'easeInOut' }}
-                    whileHover={shouldReduceMotion ? undefined : { scale: 1.05 }}
-                    className="w-32 h-32 rounded-2xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-2xl bg-white z-10"
-                  >
-                    <img
-                      src="/assets/products/office-2024.webp"
-                      alt="Office 2024"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </motion.div>
-                  <motion.div
-                    animate={shouldReduceMotion ? undefined : { y: [0, -7, 0] }}
-                    transition={{ duration: 4.2, repeat: Infinity, ease: 'easeInOut' }}
-                    whileHover={shouldReduceMotion ? undefined : { scale: 1.05 }}
-                    className="w-28 h-28 rounded-2xl overflow-hidden border-2 border-white dark:border-slate-700 shadow-xl bg-white"
-                  >
-                    <img
-                      src="/assets/products/canva-pro-admin.png"
-                      alt="Canva Pro"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  </motion.div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* Navigation Arrows */}
-        <button
-          type="button"
-          onClick={handlePrev}
-          aria-label="Previous Banner Slide"
-          className="hidden sm:flex absolute left-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 items-center justify-center shadow-md transition-colors"
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={handleNext}
-          aria-label="Next Banner Slide"
-          className="hidden sm:flex absolute right-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-white/90 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700 items-center justify-center shadow-md transition-colors"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </button>
-
-        {/* Slide Indicators */}
-        <div className="relative z-20 pb-3.5 flex items-center justify-center gap-2">
-          {[0, 1, 2].map((idx) => (
             <button
-              key={idx}
               type="button"
-              onClick={() => setActiveSlide(idx)}
-              aria-label={`Go to slide ${idx + 1}`}
-              className={`h-1.5 rounded-full transition-all duration-300 ${
-                activeSlide === idx
-                  ? 'w-8 bg-blue-600 dark:bg-blue-400'
-                  : 'w-2 bg-slate-300 dark:bg-slate-700 hover:bg-slate-400'
-              }`}
-            />
-          ))}
+              onClick={() => setCertificateModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 transition-colors"
+            >
+              <Award className="w-3.5 h-3.5 text-emerald-400" />
+              <span>BD Verified Certificate</span>
+            </button>
+          </div>
+
+          {/* Main 2-Column Hero Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-center">
+            {/* Left Column: Headline, Search Bar, CTAs & Quick Stats */}
+            <div className="lg:col-span-7 space-y-5">
+              <div className="space-y-3">
+                <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-[1.08] text-white">
+                  Original software keys,{' '}
+                  <span className="block sm:inline">
+                    delivered in{' '}
+                    <span className="text-[#f26522] italic">minutes.</span>
+                  </span>
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-400 max-w-xl leading-relaxed">
+                  Windows, Office, antivirus and AI subscriptions at local prices. Pay with bKash
+                  Personal (<span className="font-mono text-slate-200">01307789447</span>) and get
+                  your key directly in your account.
+                </p>
+              </div>
+
+              {/* Hero Search Form */}
+              <form
+                onSubmit={handleHeroSearchSubmit}
+                className="flex items-center bg-[#151922] border border-white/15 focus-within:border-[#f26522] rounded-xl p-1.5 shadow-lg transition-colors max-w-xl"
+              >
+                <div className="flex items-center pl-2.5 pr-1 text-slate-400">
+                  <Search className="w-4 h-4" />
+                </div>
+                <input
+                  type="text"
+                  value={heroSearch}
+                  onChange={(e) => {
+                    setHeroSearch(e.target.value);
+                    onSearchChange(e.target.value);
+                  }}
+                  placeholder="What do you need? e.g. Windows 11 Pro, ChatGPT Plus"
+                  className="flex-1 bg-transparent text-white placeholder:text-slate-500 text-xs sm:text-sm px-2 py-2 outline-none min-w-0"
+                />
+                <button
+                  type="submit"
+                  className="bg-[#f26522] hover:bg-[#dc5516] text-white text-xs font-bold px-4 sm:px-5 py-2.5 rounded-lg transition-colors shrink-0"
+                >
+                  Search
+                </button>
+              </form>
+
+              {/* Trending Keywords */}
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px]">
+                <span className="text-slate-500 font-medium">Trending:</span>
+                {TRENDING_TERMS.map((term) => (
+                  <button
+                    key={term}
+                    type="button"
+                    onClick={() => handleTrendingClick(term)}
+                    className="text-slate-300 hover:text-[#f26522] transition-colors font-medium"
+                  >
+                    {term}
+                  </button>
+                ))}
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectCategory('All Products');
+                    onSearchChange('');
+                    onScrollToCatalog();
+                  }}
+                  className="bg-white hover:bg-slate-100 text-slate-950 text-xs font-bold px-5 py-3 rounded-xl shadow-md transition-colors inline-flex items-center gap-2"
+                >
+                  <span>Shop all products</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenWhatsApp}
+                  className="bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white text-xs font-bold px-5 py-3 rounded-xl transition-colors inline-flex items-center gap-2"
+                >
+                  <MessageCircle className="w-4 h-4 text-emerald-400" />
+                  <span>Ask on WhatsApp</span>
+                </button>
+              </div>
+
+              {/* Stats Row */}
+              <div className="grid grid-cols-3 gap-4 pt-4 border-t border-white/10 max-w-lg">
+                <div>
+                  <div className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                    Products
+                  </div>
+                  <div className="text-lg sm:text-xl font-black text-white tabular-nums mt-0.5">
+                    {products.length}+
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                    Payment
+                  </div>
+                  <div className="text-xs sm:text-sm font-bold text-slate-100 mt-1">
+                    bKash Personal
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                    Support
+                  </div>
+                  <div className="text-xs sm:text-sm font-bold text-slate-100 mt-1">
+                    WhatsApp Help
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: "Best sellers today" Live Interactive Card */}
+            <div className="lg:col-span-5">
+              <div className="bg-[#141821]/95 border border-white/10 rounded-2xl overflow-hidden shadow-2xl">
+                <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-200">Best sellers today</span>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    Live
+                  </span>
+                </div>
+
+                <div className="divide-y divide-white/[0.07]">
+                  {bestSellers.map((prod) => (
+                    <button
+                      key={prod.id}
+                      type="button"
+                      onClick={() => onSelectProduct(prod)}
+                      className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.04] transition-colors text-left group"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-lg overflow-hidden bg-slate-800 border border-white/10 shrink-0">
+                          <img
+                            src={prod.image}
+                            alt={prod.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate group-hover:text-[#f26522] transition-colors">
+                            {prod.name}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                            {prod.warranty || prod.deliveryType}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 tabular-nums">
+                        <div className="text-xs font-extrabold text-[#f26522]">
+                          ৳{prod.price.toLocaleString()}
+                        </div>
+                        {prod.originalPrice > prod.price && (
+                          <div className="text-[10px] text-slate-500 line-through">
+                            ৳{prod.originalPrice.toLocaleString()}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="px-4 py-2.5 bg-white/[0.03] border-t border-white/10 flex items-center gap-2 text-[11px] text-slate-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                  <span>All orders verified &amp; delivered directly to your account.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Animated Infinite-Scrolling Product Marquee Strip */}
+          {marqueeItems.length > 0 && (
+            <div className="pt-2 space-y-3">
+              <div className="text-center text-[10px] font-bold tracking-[0.22em] text-slate-400 uppercase">
+                {products.length}+ PRODUCTS · ONE STORE
+              </div>
+
+              <div className="marquee-wrapper relative overflow-hidden py-1">
+                {/* Left & Right Edge Fade Masks */}
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-y-0 left-0 w-10 sm:w-20 bg-gradient-to-r from-[#0c0f15] to-transparent z-10 pointer-events-none"
+                />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-y-0 right-0 w-10 sm:w-20 bg-gradient-to-l from-[#0c0f15] to-transparent z-10 pointer-events-none"
+                />
+
+                <div
+                  className={`flex gap-3 sm:gap-4 ${
+                    shouldReduceMotion ? 'overflow-x-auto pb-2' : 'animate-marquee-scroll'
+                  }`}
+                >
+                  {marqueeItems.map((prod, idx) => (
+                    <button
+                      key={`${prod.id}-${idx}`}
+                      type="button"
+                      onClick={() => onSelectProduct(prod)}
+                      title={`${prod.name} — ৳${prod.price}`}
+                      className="group relative w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-[#161a24] border border-white/10 hover:border-[#f26522]/80 p-1.5 shadow-lg transition-all duration-300 hover:-translate-y-1.5 hover:shadow-[#f26522]/20 shrink-0 overflow-hidden"
+                    >
+                      <img
+                        src={prod.image}
+                        alt={prod.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover rounded-xl group-hover:scale-105 transition-transform duration-300"
+                      />
+                      <span className="absolute inset-x-1 bottom-1 rounded-md bg-slate-950/85 text-[9px] font-extrabold text-[#f26522] px-1 py-0.5 opacity-0 group-hover:opacity-100 transition-opacity tabular-nums truncate">
+                        ৳{prod.price}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Shop By Category Section (Clean Grid Below Dark Hero) */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+            Shop by category
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              onSelectCategory('All Products');
+              onSearchChange('');
+              onScrollToCatalog();
+            }}
+            className="text-xs font-bold text-[#f26522] hover:underline inline-flex items-center gap-1"
+          >
+            <span>View all</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
 
-        {/* Live Slide Progress Bar (Compositor-Only scaleX) */}
-        {!shouldReduceMotion && !isPaused && !certificateModalOpen && (
-          <motion.div
-            key={`progress-${activeSlide}`}
-            aria-hidden="true"
-            initial={{ scaleX: 0 }}
-            animate={{ scaleX: 1 }}
-            transition={{ duration: SLIDE_DURATION_MS / 1000, ease: 'linear' }}
-            style={{ transformOrigin: 'left' }}
-            className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-600 via-emerald-500 to-blue-600 pointer-events-none"
-          />
-        )}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+          {categoryCards.map((cat) => {
+            const isSelected = selectedCategory === cat.name;
+            return (
+              <button
+                key={cat.name}
+                type="button"
+                onClick={() => {
+                  onSelectCategory(cat.name);
+                  onScrollToCatalog();
+                }}
+                className={`flex items-center gap-3 p-3.5 rounded-2xl border text-left transition-all ${
+                  isSelected
+                    ? 'bg-orange-50/70 dark:bg-orange-950/20 border-[#f26522] shadow-sm'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 shadow-xs'
+                }`}
+              >
+                <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+                  {cat.icon}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                    {cat.name}
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {cat.count} {cat.count === 1 ? 'product' : 'products'}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {/* Interactive Bangladesh Verification Certificate Lightbox Modal */}
@@ -634,7 +484,6 @@ export const StorefrontBanner: React.FC<StorefrontBannerProps> = ({
               onClick={(e) => e.stopPropagation()}
               className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden"
             >
-              {/* Modal Header */}
               <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
                 <div className="flex items-center gap-3">
                   <BangladeshEmblem className="w-8 h-8 shrink-0" />
@@ -657,7 +506,6 @@ export const StorefrontBanner: React.FC<StorefrontBannerProps> = ({
                 </button>
               </div>
 
-              {/* Certificate Preview Body */}
               <div className="p-6 bg-slate-50 dark:bg-slate-950/60 flex flex-col sm:flex-row items-center gap-6">
                 <div className="w-56 sm:w-64 aspect-[3/4] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-xl bg-white shrink-0">
                   {!certImgError ? (
