@@ -198,9 +198,8 @@ export const StorefrontBanner: React.FC<StorefrontBannerProps> = ({
                   </span>
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-400 max-w-xl leading-relaxed">
-                  Windows, Office, antivirus and AI subscriptions at local prices. Pay with bKash
-                  Personal (<span className="font-mono text-slate-200">01307789447</span>) and get
-                  your key directly in your account.
+                  Windows, Office, antivirus and AI subscriptions at local prices. Pay securely via{' '}
+                  <span className="text-slate-200 font-semibold">bKash, Nagad, Rocket &amp; Cards</span> and get your key directly in your account.
                 </p>
               </div>
 
@@ -285,7 +284,7 @@ export const StorefrontBanner: React.FC<StorefrontBannerProps> = ({
                     Payment
                   </div>
                   <div className="text-xs sm:text-sm font-bold text-slate-100 mt-1">
-                    bKash Personal
+                    Secure Auto Pay
                   </div>
                 </div>
                 <div>

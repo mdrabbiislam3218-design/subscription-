@@ -77,7 +77,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
         return (
           <span className="text-xs font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1">
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Processing Delivery</span>
+            <span>Processing (Payment Verified)</span>
           </span>
         );
       case 'Rejected':
@@ -107,7 +107,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
         <div className="space-y-2">
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white">Sign In Required</h2>
           <p className="text-xs text-slate-500">
-            Sign in with your Google account to view your bKash order verification status and receive Admin-delivered license keys or account passwords.
+            Sign in with your Google account to track your orders and receive Admin-delivered license keys or account passwords.
           </p>
         </div>
         <button
@@ -401,14 +401,22 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
                       })}
                     </div>
                   ) : (
-                    <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/50 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+                    <div
+                      className={`p-4 rounded-xl border text-xs space-y-1 ${
+                        order.status === 'Processing'
+                          ? 'bg-blue-50/70 dark:bg-blue-950/20 border-blue-200/80 dark:border-blue-900/50 text-blue-900 dark:text-blue-200'
+                          : 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-200/80 dark:border-amber-900/50 text-amber-900 dark:text-amber-200'
+                      }`}
+                    >
                       <div className="font-bold">
                         {order.items?.map((i) => `${i.product.name} × ${i.quantity}`).join(', ')}
                       </div>
                       <p>
                         {order.status === 'Rejected'
-                          ? 'bKash payment could not be verified. Please contact WhatsApp support (01307789447).'
-                          : 'Waiting for Admin to verify your bKash TrxID and send your key or account credentials.'}
+                          ? 'Payment could not be verified. Please contact WhatsApp support (01307789447).'
+                          : order.status === 'Processing'
+                            ? 'Payment verified securely! Your order is Processing — Admin will send your license key or account credentials shortly.'
+                            : 'Waiting for payment verification before Admin sends your key or account credentials.'}
                       </p>
                     </div>
                   )}
@@ -423,7 +431,7 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
       {activeTab === 'orders' && (
         <div className="space-y-4">
           <div className="p-4 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 rounded-2xl text-xs text-blue-900 dark:text-blue-200">
-            Live order sync active: as soon as Admin verifies your bKash payment and sends your product, status and keys update automatically.
+            Live order sync active: once your payment is verified, status shows Processing and updates to Delivered automatically as soon as Admin sends your product.
           </div>
 
           {orders.length === 0 ? (

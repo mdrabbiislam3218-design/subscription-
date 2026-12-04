@@ -141,7 +141,7 @@ service cloud.firestore {
         && isValidId(orderId)
         && isValidOrder(incoming())
         && incoming().userId == request.auth.uid
-        && incoming().status == 'Pending'
+        && incoming().status in ['Pending', 'Processing']
         && incoming().trxId is string
         && incoming().trxId.size() >= 6
         && incoming().trxId.size() <= 64

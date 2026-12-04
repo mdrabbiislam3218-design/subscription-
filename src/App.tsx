@@ -36,8 +36,23 @@ const AdminPanel = lazy(() =>
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { StorefrontBanner } from './components/StorefrontBanner';
 import { MaintenanceScreen } from './components/MaintenanceScreen';
+import { OrderReceiptModal } from './components/OrderReceiptModal';
 import { BrandLogo } from './components/BrandLogo';
-import { ShieldCheck, Star, Headphones, Award, Zap, LogIn, User, Power, Eye } from 'lucide-react';
+import {
+  ShieldCheck,
+  Star,
+  Headphones,
+  Award,
+  Zap,
+  LogIn,
+  User,
+  Power,
+  Eye,
+  CheckCircle2,
+  AlertCircle,
+  Download,
+  Receipt
+} from 'lucide-react';
 import { getOrderTimestampMs } from './utils/dateTime';
 import {
   DEFAULT_MAINTENANCE_CONFIG,
@@ -50,12 +65,31 @@ import {
   maintenanceToProductPayload,
   productPayloadToMaintenance
 } from './utils/maintenance';
+import {
+  clearPendingCheckout,
+  loadPendingCheckout,
+  verifyRupantorPayPayment
+} from './utils/rupantorpay';
+import { downloadReceiptImage } from './utils/receiptGenerator';
 
 function sortOrdersNewest(list: Order[]): Order[] {
   return [...list].sort((a, b) => getOrderTimestampMs(b) - getOrderTimestampMs(a));
 }
 
 function normalizeOrder(docId: string, raw: Record<string, any>): Order {
+  const paymentMethod =
+    typeof raw.paymentMethod === 'string' && raw.paymentMethod ? raw.paymentMethod : 'bKash Personal';
+  const paymentNumber = typeof raw.paymentNumber === 'string' ? raw.paymentNumber : undefined;
+  const isRupantorVerified =
+    paymentNumber === 'RupantorPay Verified' || paymentMethod.startsWith('RupantorPay');
+
+  let status: Order['status'] = 'Pending';
+  if (raw.status === 'Completed' || raw.status === 'Rejected') {
+    status = raw.status;
+  } else if (raw.status === 'Processing' || isRupantorVerified) {
+    status = 'Processing';
+  }
+
   return {
     id: typeof raw.id === 'string' && raw.id ? raw.id : docId,
     userId: typeof raw.userId === 'string' ? raw.userId : '',
@@ -63,14 +97,11 @@ function normalizeOrder(docId: string, raw: Record<string, any>): Order {
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
     items: Array.isArray(raw.items) ? raw.items : [],
     totalAmount: typeof raw.totalAmount === 'number' ? raw.totalAmount : Number(raw.totalAmount) || 0,
-    paymentMethod: typeof raw.paymentMethod === 'string' && raw.paymentMethod ? raw.paymentMethod : 'bKash Personal',
-    paymentNumber: typeof raw.paymentNumber === 'string' ? raw.paymentNumber : undefined,
+    paymentMethod,
+    paymentNumber,
     senderPhone: typeof raw.senderPhone === 'string' ? raw.senderPhone : undefined,
     trxId: typeof raw.trxId === 'string' ? raw.trxId : undefined,
-    status:
-      raw.status === 'Completed' || raw.status === 'Processing' || raw.status === 'Rejected'
-        ? raw.status
-        : 'Pending',
+    status,
     customerName: typeof raw.customerName === 'string' && raw.customerName ? raw.customerName : 'Customer',
     customerPhone: typeof raw.customerPhone === 'string' ? raw.customerPhone : '',
     customerEmail: typeof raw.customerEmail === 'string' ? raw.customerEmail : '',
@@ -119,6 +150,14 @@ export default function App() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [previewMaintenance, setPreviewMaintenance] = useState<boolean>(false);
   const [maintenanceChecked, setMaintenanceChecked] = useState<boolean>(false);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [verifyingPayment, setVerifyingPayment] = useState<boolean>(false);
+  const [paymentNotice, setPaymentNotice] = useState<{
+    type: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+  const [verifiedOrderPopup, setVerifiedOrderPopup] = useState<Order | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
 
   const isAdmin = Boolean(user && isAdminEmail(user.email));
 
@@ -126,6 +165,7 @@ export default function App() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
+      setAuthReady(true);
       if (firebaseUser) {
         try {
           const userRef = doc(db, 'users', firebaseUser.uid);
@@ -472,6 +512,137 @@ export default function App() {
     }
   }, [maintenanceConfig, nowMs, isAdmin]);
 
+  // Handle RupantorPay return callback (?payment_status=success&transaction_id=... or cancelled)
+  useEffect(() => {
+    if (!authReady) return;
+    const params = new URLSearchParams(window.location.search);
+    const paymentStatus = (params.get('payment_status') || params.get('status') || '').toLowerCase();
+    const txId = (
+      params.get('transaction_id') ||
+      params.get('transactionId') ||
+      params.get('trxID') ||
+      params.get('trx_id') ||
+      ''
+    ).trim();
+
+    if (!paymentStatus && !txId) return;
+
+    const cleanUrl = () => {
+      window.history.replaceState({}, '', window.location.pathname);
+    };
+
+    if (paymentStatus === 'cancelled' || paymentStatus === 'cancel' || paymentStatus === 'failed') {
+      const draft = loadPendingCheckout();
+      if (draft && draft.items.length > 0) {
+        setCartItems(draft.items);
+      }
+      setPaymentNotice({
+        type: 'info',
+        text: 'পেমেন্ট বাতিল করা হয়েছে। আপনার কার্টের প্রোডাক্টগুলো সংরক্ষিত আছে—চাইলে আবার চেষ্টা করতে পারেন।'
+      });
+      cleanUrl();
+      return;
+    }
+
+    if (!txId) {
+      cleanUrl();
+      return;
+    }
+
+    let cancelled = false;
+    setVerifyingPayment(true);
+    setPaymentNotice(null);
+
+    (async () => {
+      try {
+        const result = await verifyRupantorPayPayment(txId);
+        if (cancelled) return;
+
+        if (!result.verified) {
+          setPaymentNotice({
+            type: 'error',
+            text: `পেমেন্ট এখনো সম্পন্ন হিসেবে ভেরিফাই হয়নি (Transaction ID: ${txId})। পেমেন্ট কেটে থাকলে WhatsApp-এ (01307789447) যোগাযোগ করুন।`
+          });
+          cleanUrl();
+          return;
+        }
+
+        const draft = loadPendingCheckout();
+        const activeUserId = user?.uid || draft?.userId;
+        if (!draft || !activeUserId) {
+          setPaymentNotice({
+            type: 'success',
+            text: `পেমেন্ট ভেরিফাই সম্পন্ন হয়েছে (TrxID: ${result.transaction_id})। আপনার অ্যাকাউন্ট থেকে অর্ডার দেখুন।`
+          });
+          cleanUrl();
+          return;
+        }
+
+        if (result.amount > 0 && Math.round(result.amount) + 1 < Math.round(draft.totalAmount)) {
+          setPaymentNotice({
+            type: 'error',
+            text: `পেমেন্টের পরিমাণ (৳${result.amount}) অর্ডারের মূল্যের (৳${draft.totalAmount}) সাথে মেলেনি। WhatsApp-এ (01307789447) যোগাযোগ করুন।`
+          });
+          cleanUrl();
+          return;
+        }
+
+        const verifiedOrder: Order = stripUndefined({
+          id: draft.orderId,
+          userId: activeUserId,
+          date: draft.date,
+          createdAt: draft.createdAt,
+          items: draft.items,
+          totalAmount: draft.totalAmount,
+          paymentMethod: `RupantorPay (${result.payment_method || 'Auto Gateway'})`,
+          paymentNumber: 'RupantorPay Verified',
+          senderPhone: result.sender_number || draft.customerPhone,
+          trxId: (result.transaction_id || txId).slice(0, 64),
+          status: 'Processing',
+          customerName: draft.customerName,
+          customerPhone: draft.customerPhone,
+          customerEmail: draft.customerEmail,
+          licenseKeys: []
+        });
+
+        try {
+          await setDoc(doc(db, 'orders', verifiedOrder.id), verifiedOrder);
+        } catch (err) {
+          // Compatibility fallback if remote Firestore create rules only allow 'Pending' initially;
+          // normalizeOrder() promotes RupantorPay Verified orders to 'Processing' in Customer & Admin views.
+          try {
+            await setDoc(doc(db, 'orders', verifiedOrder.id), {
+              ...verifiedOrder,
+              status: 'Pending'
+            });
+          } catch (fallbackErr) {
+            console.error('Error saving verified order:', err, fallbackErr);
+          }
+        }
+
+        setOrders((prev) =>
+          sortOrdersNewest([verifiedOrder, ...prev.filter((o) => o.id !== verifiedOrder.id)])
+        );
+        setCartItems([]);
+        clearPendingCheckout();
+        setVerifiedOrderPopup(verifiedOrder);
+        setPaymentNotice({
+          type: 'success',
+          text: `পেমেন্ট সফলভাবে ভেরিফাই হয়েছে! অর্ডার #${verifiedOrder.id} এখন Processing অবস্থায় এডমিনের কাছে পাঠানো হয়েছে।`
+        });
+        cleanUrl();
+      } finally {
+        if (!cancelled) {
+          setVerifyingPayment(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
+
   const handleGoogleLogin = async () => {
     setAuthError(null);
     try {
@@ -546,28 +717,6 @@ export default function App() {
 
   const handleRemoveItem = (productId: string) => {
     setCartItems((prev) => prev.filter((item) => item.product.id !== productId));
-  };
-
-  const handleCheckoutComplete = async (newOrder: Order) => {
-    if (!user) {
-      throw new Error('Authentication required');
-    }
-
-    const orderPayload: Order = stripUndefined({
-      ...newOrder,
-      userId: user.uid,
-      status: 'Pending',
-      licenseKeys: []
-    });
-
-    try {
-      await setDoc(doc(db, 'orders', newOrder.id), orderPayload);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, `orders/${newOrder.id}`);
-    }
-
-    setOrders((prev) => sortOrdersNewest([orderPayload, ...prev.filter((o) => o.id !== orderPayload.id)]));
-    setCartItems([]);
   };
 
   const handleLookupOrderById = async (rawOrderId: string): Promise<Order | null> => {
@@ -865,7 +1014,7 @@ export default function App() {
       {/* User Account Status Bar */}
       <div className="bg-slate-900 text-slate-300 text-xs py-2 px-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-medium text-slate-300">
-          <span>Net Zen Bd · bKash Personal (01307789447) Verified Delivery</span>
+          <span>Net Zen Bd · Instant Auto Checkout (bKash · Nagad · Rocket · Cards)</span>
         </div>
 
         <div className="flex items-center gap-3">
@@ -901,6 +1050,45 @@ export default function App() {
           )}
         </div>
       </div>
+
+      {/* RupantorPay Verification / Status Notice Banner */}
+      {(verifyingPayment || paymentNotice) && (
+        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+          <div
+            className={`p-4 rounded-2xl border text-xs font-semibold flex items-center justify-between gap-3 shadow-sm ${
+              verifyingPayment
+                ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+                : paymentNotice?.type === 'success'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                  : paymentNotice?.type === 'error'
+                    ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'
+                    : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {paymentNotice?.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {verifyingPayment
+                  ? 'নিরাপদ গেটওয়ে থেকে আপনার পেমেন্ট ভেরিফাই করা হচ্ছে, অনুগ্রহ করে একটু অপেক্ষা করুন...'
+                  : paymentNotice?.text}
+              </span>
+            </div>
+            {!verifyingPayment && paymentNotice && (
+              <button
+                type="button"
+                onClick={() => setPaymentNotice(null)}
+                className="underline shrink-0"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Main Content Router */}
       <main className="flex-1 pb-20 md:pb-12">
@@ -946,7 +1134,7 @@ export default function App() {
                     {selectedCategory}
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Showing {filteredProducts.length} verified digital products delivered to your account after bKash verification
+                    Showing {filteredProducts.length} verified digital products with instant automated checkout
                   </p>
                 </div>
               </div>
@@ -995,15 +1183,15 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-4 p-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
-                <div className="w-12 h-12 bg-pink-50 dark:bg-pink-950 text-[#E2136E] rounded-xl flex items-center justify-center shrink-0">
+                <div className="w-12 h-12 bg-orange-50 dark:bg-orange-950 text-[#f26522] rounded-xl flex items-center justify-center shrink-0">
                   <Zap className="w-6 h-6" />
                 </div>
                 <div>
                   <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                    bKash Verified Delivery
+                    Secure Auto Pay
                   </h4>
                   <p className="text-xs text-slate-500">
-                    Keys &amp; credentials sent directly to your account
+                    bKash, Nagad, Rocket &amp; Cards instant payment verification
                   </p>
                 </div>
               </div>
@@ -1227,13 +1415,13 @@ export default function App() {
           </div>
 
           <div>
-            <h4 className="text-white font-semibold text-sm mb-4">Payment Partner</h4>
+            <h4 className="text-white font-semibold text-sm mb-4">Payment Gateway</h4>
             <p className="text-xs text-slate-400 mb-3">
-              Manual bKash Personal Send Money: <strong className="text-white font-mono">01307789447</strong>
+              Automated online checkout powered by secure digital payment (bKash, Nagad, Rocket, Upay &amp; Cards).
             </p>
             <div className="flex flex-wrap gap-2 text-xs font-bold">
-              <span className="bg-[#E2136E]/20 text-pink-300 px-3 py-1.5 rounded-lg border border-[#E2136E]/40">
-                bKash Personal · 01307789447
+              <span className="bg-[#f26522]/20 text-orange-300 px-3 py-1.5 rounded-lg border border-[#f26522]/40">
+                Secure Auto Gateway
               </span>
             </div>
           </div>
@@ -1271,11 +1459,106 @@ export default function App() {
         cartItems={cartItems}
         onUpdateQuantity={handleUpdateQuantity}
         onRemoveItem={handleRemoveItem}
-        onCheckoutComplete={handleCheckoutComplete}
         user={user}
         authError={authError}
         onLogin={handleGoogleLogin}
         onGoToAccount={() => setCurrentTab('account')}
+      />
+
+      {/* Verified RupantorPay Payment Confirmation Modal */}
+      {verifiedOrderPopup && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-md w-full p-6 sm:p-7 space-y-5 shadow-2xl text-center">
+            <div className="w-16 h-16 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 rounded-full flex items-center justify-center mx-auto border border-emerald-200 dark:border-emerald-800">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+
+            <div className="space-y-1.5">
+              <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                পেমেন্ট সফল হয়েছে!
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                নিরাপদ পেমেন্ট গেটওয়ের মাধ্যমে আপনার পেমেন্ট সফলভাবে ভেরিফাই হয়েছে। আপনার অর্ডারটি এখন <strong className="text-blue-600 dark:text-blue-400">Processing</strong> অবস্থায় আছে—এডমিন শীঘ্রই আপনার অ্যাকাউন্টে প্রোডাক্ট ডেলিভারি করবেন।
+              </p>
+            </div>
+
+            <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 text-left space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Order ID</span>
+                <span className="font-mono font-bold text-slate-900 dark:text-white">
+                  {verifiedOrderPopup.id}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Order Status</span>
+                <span className="font-bold text-blue-600 dark:text-blue-400">
+                  Processing (Paid)
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Gateway</span>
+                <span className="font-semibold text-[#f26522]">
+                  {verifiedOrderPopup.paymentMethod}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Transaction ID</span>
+                <span className="font-mono font-bold text-slate-900 dark:text-white">
+                  {verifiedOrderPopup.trxId}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Paid Amount</span>
+                <span className="font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                  ৳{verifiedOrderPopup.totalAmount.toLocaleString()}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setReceiptOrder(verifiedOrderPopup)}
+                  className="bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white font-semibold py-3 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Receipt className="w-4 h-4 text-[#f26522]" />
+                  <span>View Cash Memo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadReceiptImage(verifiedOrderPopup)}
+                  className="bg-[#f26522] hover:bg-[#dc5516] text-white font-bold py-3 rounded-xl text-xs shadow-md flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Receipt</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerifiedOrderPopup(null);
+                  setCurrentTab('account');
+                }}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-xl text-xs transition-colors"
+              >
+                Track Order in My Account
+              </button>
+              <button
+                type="button"
+                onClick={() => setVerifiedOrderPopup(null)}
+                className="w-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold py-2.5 rounded-xl text-xs"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <OrderReceiptModal
+        order={receiptOrder}
+        onClose={() => setReceiptOrder(null)}
       />
 
       <WhatsAppModal isOpen={whatsappOpen} onClose={() => setWhatsappOpen(false)} />

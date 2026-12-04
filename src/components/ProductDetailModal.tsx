@@ -98,7 +98,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             <ul className="space-y-2 text-xs text-slate-700 dark:text-slate-300">
               <li className="flex items-start gap-2">
                 <span className="text-emerald-600 font-bold shrink-0">✅</span>
-                <span>bKash Personal (01307789447) পেমেন্ট ভেরিফিকেশনের পর অ্যাডমিন আপনার অ্যাকাউন্টে লাইসেন্স কি বা অ্যাকাউন্ট পাসওয়ার্ড পাঠিয়ে দেবেন।</span>
+                <span>bKash, Nagad, Rocket &amp; Cards নিরাপদ অটো পেমেন্ট ভেরিফিকেশনের পর অ্যাডমিন আপনার অ্যাকাউন্টে লাইসেন্স কি বা অ্যাকাউন্ট পাসওয়ার্ড পাঠিয়ে দেবেন।</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-emerald-600 font-bold shrink-0">✅</span>

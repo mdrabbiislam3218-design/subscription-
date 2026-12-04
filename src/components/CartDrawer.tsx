@@ -6,22 +6,22 @@ import {
   ShoppingBag,
   ShieldCheck,
   ArrowRight,
-  Copy,
-  Check,
-  Clock,
   Lock,
-  Smartphone,
   LogIn,
   AlertCircle,
   CheckCircle2,
   Download,
-  Receipt
+  Receipt,
+  CreditCard,
+  Zap
 } from 'lucide-react';
 import { formatDhakaDateTime } from '../utils/dateTime';
 import { OrderReceiptModal } from './OrderReceiptModal';
 import { downloadReceiptImage } from '../utils/receiptGenerator';
-
-export const BKASH_PERSONAL_NUMBER = '01307789447';
+import {
+  createRupantorPayCheckout,
+  savePendingCheckout
+} from '../utils/rupantorpay';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -29,11 +29,11 @@ interface CartDrawerProps {
   cartItems: CartItem[];
   onUpdateQuantity: (productId: string, delta: number) => void;
   onRemoveItem: (productId: string) => void;
-  onCheckoutComplete: (order: Order) => Promise<void> | void;
   user: any;
   authError?: string | null;
   onLogin: () => Promise<void> | void;
   onGoToAccount: () => void;
+  completedOrder?: Order | null;
 }
 
 export const CartDrawer: React.FC<CartDrawerProps> = ({
@@ -42,24 +42,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   cartItems,
   onUpdateQuantity,
   onRemoveItem,
-  onCheckoutComplete,
   user,
   authError,
   onLogin,
-  onGoToAccount
+  onGoToAccount,
+  completedOrder
 }) => {
   const [step, setStep] = useState<'cart' | 'gateway' | 'success'>('cart');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [senderPhone, setSenderPhone] = useState('');
-  const [trxId, setTrxId] = useState('');
-  const [copiedNumber, setCopiedNumber] = useState(false);
-  const [copiedAmount, setCopiedAmount] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
-  const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [receiptOpen, setReceiptOpen] = useState(false);
 
   useEffect(() => {
@@ -73,96 +68,82 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     if (isOpen && cartItems.length > 0 && step === 'success') {
       setStep('cart');
     }
-  }, [isOpen, cartItems.length]);
+  }, [isOpen, cartItems.length, step]);
 
   if (!isOpen) return null;
 
   const subtotal = cartItems.reduce((acc, item) => acc + item.product.price * item.quantity, 0);
   const total = subtotal;
 
-  const handleCopyNumber = () => {
-    navigator.clipboard.writeText(BKASH_PERSONAL_NUMBER);
-    setCopiedNumber(true);
-    setTimeout(() => setCopiedNumber(false), 2000);
-  };
-
-  const handleCopyAmount = () => {
-    navigator.clipboard.writeText(String(total));
-    setCopiedAmount(true);
-    setTimeout(() => setCopiedAmount(false), 2000);
-  };
-
   const handleCloseDrawer = () => {
     if (step === 'success') {
       setStep('cart');
-      setCreatedOrder(null);
     }
     setFormError(null);
     onClose();
   };
 
-  const handleSubmitPayment = async (e: React.FormEvent) => {
+  const handleRupantorPayCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
     if (!user) {
-      setFormError('Please sign in with Google first so Admin can deliver your product key or credentials directly to your account.');
+      setFormError(
+        'Please sign in with Google first so Admin can deliver your License Key or Credentials directly to your account.'
+      );
       return;
     }
 
     const cleanName = name.trim().slice(0, 128);
     const cleanPhone = phone.trim().slice(0, 32);
     const cleanEmail = email.trim().slice(0, 256);
-    const cleanSender = (senderPhone.trim() || cleanPhone).slice(0, 32);
-    const cleanTrx = trxId.trim().toUpperCase().slice(0, 32);
 
     if (!cleanName || !cleanPhone || !cleanEmail) {
-      setFormError('Please fill in your full name, contact phone, and email address.');
+      setFormError('Please fill in your full name, WhatsApp number, and email address.');
       return;
     }
 
-    if (cleanTrx.length < 6) {
-      setFormError('Please enter a valid bKash Transaction ID (TrxID), at least 6 characters.');
+    if (total <= 0 || cartItems.length === 0) {
+      setFormError('Your cart is empty.');
       return;
     }
 
     setSubmitting(true);
     try {
       const now = new Date();
-      const nowIso = now.toISOString();
       const uniqueOrderId =
         'ORD-' + Date.now().toString().slice(-6) + Math.floor(10 + Math.random() * 90);
-      const newOrder: Order = {
-        id: uniqueOrderId,
+
+      savePendingCheckout({
+        orderId: uniqueOrderId,
         userId: user.uid,
         date: formatDhakaDateTime(now),
-        createdAt: nowIso,
+        createdAt: now.toISOString(),
         items: cartItems.map((ci) => ({
           product: ci.product,
           quantity: ci.quantity
         })),
         totalAmount: total,
-        paymentMethod: 'bKash Personal',
-        paymentNumber: BKASH_PERSONAL_NUMBER,
-        senderPhone: cleanSender,
-        trxId: cleanTrx,
-        status: 'Pending',
         customerName: cleanName,
         customerPhone: cleanPhone,
-        customerEmail: cleanEmail,
-        licenseKeys: []
-      };
+        customerEmail: cleanEmail
+      });
 
-      await onCheckoutComplete(newOrder);
-      setCreatedOrder(newOrder);
-      setTrxId('');
-      setSenderPhone('');
-      setStep('success');
-    } catch {
+      const { payment_url } = await createRupantorPayCheckout({
+        fullname: cleanName,
+        email: cleanEmail,
+        amount: total,
+        orderId: uniqueOrderId,
+        customerPhone: cleanPhone,
+        userId: user.uid
+      });
+
+      window.location.assign(payment_url);
+    } catch (err: any) {
       setFormError(
-        'Order could not be submitted right now. Please verify your details and try again, or contact WhatsApp support (01307789447).'
+        err?.message ||
+          'Could not initiate RupantorPay checkout right now. Please try again or contact WhatsApp support (01307789447).'
       );
-    } finally {
       setSubmitting(false);
     }
   };
@@ -176,26 +157,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       >
         {/* Top Header */}
         {step === 'gateway' ? (
-          <div className="bg-gradient-to-r from-[#E2136E] via-[#D11064] to-[#B00B52] text-white px-6 py-5 shrink-0 shadow-md">
+          <div className="bg-gradient-to-r from-[#0f172a] via-[#1e293b] to-[#f26522] text-white px-6 py-5 shrink-0 shadow-md">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                {/* Official-inspired bKash geometric mark */}
-                <div className="w-11 h-11 rounded-2xl bg-white flex items-center justify-center shadow-sm shrink-0">
-                  <svg viewBox="0 0 40 40" className="w-7 h-7" aria-hidden="true">
-                    <path d="M21.5 6L12 18.5l8.8 3.2L21.5 6z" fill="#E2136E" />
-                    <path d="M22.2 7.2l6.8 11-7.5 3.3.7-14.3z" fill="#C40D5C" />
-                    <path d="M12 19.8l9.2 3.4-5.2 10.5L12 19.8z" fill="#9E0A49" />
-                    <path d="M21.8 23.2l7.8-3.4-6.4 13.5-1.4-10.1z" fill="#E2136E" />
-                  </svg>
+                <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/20 flex items-center justify-center shadow-sm shrink-0">
+                  <CreditCard className="w-6 h-6 text-white" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="text-lg font-extrabold tracking-tight">bKash Payment</span>
-                    <span className="text-[11px] font-semibold bg-white/20 px-2 py-0.5 rounded">
-                      Personal
+                    <span className="text-lg font-extrabold tracking-tight">Secure Checkout</span>
+                    <span className="text-[11px] font-semibold bg-emerald-500/25 text-emerald-200 border border-emerald-400/30 px-2 py-0.5 rounded">
+                      Instant Auto
                     </span>
                   </div>
-                  <p className="text-xs text-pink-100">Net Zen Bd · Verified Manual Checkout</p>
+                  <p className="text-xs text-slate-200">
+                    bKash · Nagad · Rocket · Upay · Cards
+                  </p>
                 </div>
               </div>
 
@@ -208,33 +185,23 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </button>
             </div>
 
-            {/* Merchant Amount Strip */}
             <div className="mt-4 pt-3.5 border-t border-white/20 flex items-center justify-between">
-              <div className="text-xs text-pink-100">
+              <div className="text-xs text-slate-200">
                 <div>Payable Amount ({cartItems.reduce((a, b) => a + b.quantity, 0)} items)</div>
-                <div className="text-[11px] opacity-90">Send Money to bKash Personal</div>
+                <div className="text-[11px] opacity-90">Instant Automated Payment Verification</div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-2xl font-extrabold tabular-nums tracking-tight">
-                  ৳{total.toLocaleString()}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyAmount}
-                  className="text-[11px] font-semibold bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg transition-colors"
-                >
-                  {copiedAmount ? 'Copied' : 'Copy'}
-                </button>
-              </div>
+              <span className="text-2xl font-extrabold tabular-nums tracking-tight">
+                ৳{total.toLocaleString()}
+              </span>
             </div>
           </div>
         ) : (
           <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5">
-              <ShoppingBag className="w-5 h-5 text-[#E2136E]" />
+              <ShoppingBag className="w-5 h-5 text-[#f26522]" />
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 {step === 'cart' && `Shopping Cart (${cartItems.length})`}
-                {step === 'success' && 'Payment Submitted'}
+                {step === 'success' && 'Payment Verified'}
               </h2>
             </div>
             <button
@@ -264,7 +231,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </p>
                   <button
                     onClick={handleCloseDrawer}
-                    className="bg-[#E2136E] hover:bg-[#C40E5D] text-white text-xs font-semibold px-6 py-2.5 rounded-xl shadow"
+                    className="bg-[#f26522] hover:bg-[#dc5516] text-white text-xs font-semibold px-6 py-2.5 rounded-xl shadow"
                   >
                     Start Shopping
                   </button>
@@ -286,7 +253,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         <h4 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                           {item.product.name}
                         </h4>
-                        <div className="text-xs text-[#E2136E] dark:text-pink-400 font-bold mt-1 tabular-nums">
+                        <div className="text-xs text-[#f26522] font-bold mt-1 tabular-nums">
                           ৳{item.product.price.toLocaleString()}
                         </div>
 
@@ -326,7 +293,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           )}
 
           {step === 'gateway' && (
-            <form onSubmit={handleSubmitPayment} id="bkash-gateway-form" className="space-y-5">
+            <form
+              onSubmit={handleRupantorPayCheckout}
+              id="rupantorpay-gateway-form"
+              className="space-y-5"
+            >
               {!user && (
                 <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 space-y-3">
                   <div className="flex items-start gap-2.5">
@@ -362,166 +333,85 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
               )}
 
-              {/* Premium bKash Send Money Card */}
-              <div className="rounded-2xl border-2 border-[#E2136E]/25 bg-gradient-to-b from-pink-50/80 to-white dark:from-[#E2136E]/10 dark:to-slate-900 p-5 space-y-4 shadow-sm">
+              {/* RupantorPay Gateway Info Card */}
+              <div className="rounded-2xl border border-orange-200 dark:border-orange-900/40 bg-gradient-to-b from-orange-50/80 to-white dark:from-orange-950/20 dark:to-slate-900 p-5 space-y-3.5 shadow-sm">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#E2136E] dark:text-pink-400">
-                    <Smartphone className="w-4 h-4" />
-                    <span>bKash Personal Number (Send Money)</span>
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#f26522]">
+                    <Zap className="w-4 h-4" />
+                    <span>Secure Automated Checkout</span>
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    সেন্ড মানি করুন
+                  <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    অটো ভেরিফিকেশন
                   </span>
                 </div>
 
-                {/* Big Copyable Number Box */}
-                <div className="flex items-center justify-between gap-3 bg-white dark:bg-slate-950 border border-pink-200 dark:border-pink-900/50 rounded-xl px-4 py-3 shadow-xs">
-                  <div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                      bKash Personal
-                    </div>
-                    <div className="text-xl sm:text-2xl font-extrabold font-mono tracking-wider text-slate-900 dark:text-white tabular-nums select-all">
-                      {BKASH_PERSONAL_NUMBER}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyNumber}
-                    className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 shadow-xs ${
-                      copiedNumber
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-[#E2136E] hover:bg-[#C40E5D] text-white'
-                    }`}
-                  >
-                    {copiedNumber ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                    <span>{copiedNumber ? 'Copied!' : 'Copy'}</span>
-                  </button>
+                <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                  {['bKash', 'Nagad', 'Rocket', 'Upay', 'Visa / MasterCard'].map((method) => (
+                    <span
+                      key={method}
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                    >
+                      {method}
+                    </span>
+                  ))}
                 </div>
 
-                {/* 3-Step Send Money Guide */}
-                <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300 pt-1">
-                  <div className="flex items-start gap-2.5">
-                    <span className="w-5 h-5 rounded-full bg-[#E2136E]/15 text-[#E2136E] dark:text-pink-400 font-bold text-[11px] flex items-center justify-center shrink-0">
-                      1
-                    </span>
-                    <span>
-                      Open <strong>bKash App</strong> (or dial <code className="font-mono font-bold">*247#</code>) and tap <strong>Send Money (সেন্ড মানি)</strong>.
-                    </span>
-                  </div>
-                  <div className="flex items-start gap-2.5">
-                    <span className="w-5 h-5 rounded-full bg-[#E2136E]/15 text-[#E2136E] dark:text-pink-400 font-bold text-[11px] flex items-center justify-center shrink-0">
-                      2
-                    </span>
-                    <span>
-                      Copy &amp; enter <strong>{BKASH_PERSONAL_NUMBER}</strong> and send exact{' '}
-                      <strong className="text-[#E2136E] dark:text-pink-400 tabular-nums">
-                        ৳{total.toLocaleString()}
-                      </strong>.
-                    </span>
-                  </div>
-                  <div className="flex items-start gap-2.5">
-                    <span className="w-5 h-5 rounded-full bg-[#E2136E]/15 text-[#E2136E] dark:text-pink-400 font-bold text-[11px] flex items-center justify-center shrink-0">
-                      3
-                    </span>
-                    <span>
-                      Add your <strong>Transaction ID (TrxID)</strong> below and click <strong>Confirm Payment</strong>.
-                    </span>
-                  </div>
-                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <strong>Pay Now</strong> বাটনে ক্লিক করলে আপনাকে নিরাপদ পেমেন্ট পেজে নিয়ে যাওয়া হবে। পেমেন্ট সম্পন্ন করার সাথে সাথে অটোমেটিক আপনার অর্ডার ও ক্যাশ মেমো তৈরি হয়ে যাবে।
+                </p>
               </div>
 
-              {/* Transaction Verification Fields */}
-              <div className="space-y-3.5">
+              {/* Delivery Contact Details */}
+              <div className="space-y-3">
+                <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                  Delivery Contact Details
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Your bKash Number
+                      Full Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={128}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-transparent focus:border-[#f26522] outline-none"
+                      placeholder="Your full name"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      WhatsApp Number *
                     </label>
                     <input
                       type="tel"
                       required
                       maxLength={32}
-                      value={senderPhone}
-                      onChange={(e) => setSenderPhone(e.target.value)}
-                      className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 focus:border-[#E2136E] outline-none font-mono"
-                      placeholder="01XXXXXXXXX"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-transparent focus:border-[#f26522] outline-none"
+                      placeholder="017XXXXXXXX"
                     />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="bkash-tran-id"
-                      className="text-xs font-semibold text-slate-700 dark:text-slate-300"
-                    >
-                      bKash Transaction ID (TranID / TrxID) *
-                    </label>
-                    <input
-                      id="bkash-tran-id"
-                      type="text"
-                      required
-                      maxLength={32}
-                      value={trxId}
-                      onChange={(e) => setTrxId(e.target.value.replace(/\s+/g, '').toUpperCase())}
-                      className="w-full bg-pink-50/70 dark:bg-slate-800 text-slate-900 dark:text-white px-3.5 py-2.5 text-sm rounded-xl border-2 border-[#E2136E]/40 focus:border-[#E2136E] outline-none uppercase font-mono font-bold tracking-wider"
-                      placeholder="e.g. BH82K9M4LP"
-                    />
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Paste the TranID from your bKash Send Money receipt to link payment to this order.
-                    </p>
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                  <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                    Delivery Contact Details
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        Full Name
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        maxLength={128}
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-transparent focus:border-[#E2136E] outline-none"
-                        placeholder="Your full name"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        WhatsApp Number
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        maxLength={32}
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-transparent focus:border-[#E2136E] outline-none"
-                        placeholder="017XXXXXXXX"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Account Email
-                    </label>
-                    <input
-                      type="email"
-                      required
-                      maxLength={256}
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-transparent focus:border-[#E2136E] outline-none"
-                      placeholder="you@gmail.com"
-                    />
-                  </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Account Email *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    maxLength={256}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-3.5 py-2.5 text-sm rounded-xl border border-transparent focus:border-[#f26522] outline-none"
+                    placeholder="you@gmail.com"
+                  />
                 </div>
               </div>
 
@@ -534,48 +424,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             </form>
           )}
 
-          {step === 'success' && createdOrder && (
+          {step === 'success' && completedOrder && (
             <div className="space-y-6 text-center py-4">
-              <div className="w-16 h-16 bg-pink-50 dark:bg-pink-950/50 text-[#E2136E] dark:text-pink-400 rounded-full flex items-center justify-center mx-auto border border-pink-200 dark:border-pink-800">
-                <Clock className="w-8 h-8" />
+              <div className="w-16 h-16 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 rounded-full flex items-center justify-center mx-auto border border-emerald-200 dark:border-emerald-800">
+                <CheckCircle2 className="w-8 h-8" />
               </div>
 
               <div className="space-y-1.5">
                 <h3 className="text-xl font-extrabold text-slate-900 dark:text-white">
-                  Order Sent to Admin!
+                  Payment Verified &amp; Order Placed!
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400 max-w-xs mx-auto leading-relaxed">
-                  Your bKash TrxID has been submitted. Once Admin verifies your payment, your License Key or Account Credentials will appear in your Account.
+                  Your payment is verified. Admin will deliver your License Key or Account Credentials to your Account shortly.
                 </p>
-              </div>
-
-              <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 text-left space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Order ID</span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white">{createdOrder.id}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Payment Method</span>
-                  <span className="font-semibold text-[#E2136E] dark:text-pink-400">
-                    bKash Personal ({BKASH_PERSONAL_NUMBER})
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Transaction ID</span>
-                  <span className="font-mono font-bold text-slate-900 dark:text-white">{createdOrder.trxId}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500">Total Amount</span>
-                  <span className="font-bold text-slate-900 dark:text-white tabular-nums">
-                    ৳{createdOrder.totalAmount.toLocaleString()}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-700">
-                  <span className="text-slate-500">Delivery Status</span>
-                  <span className="font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5" /> Pending Verification
-                  </span>
-                </div>
               </div>
 
               <div className="space-y-2.5">
@@ -590,7 +451,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadReceiptImage(createdOrder)}
+                    onClick={() => downloadReceiptImage(completedOrder)}
                     className="bg-[#f26522] hover:bg-[#dc5516] text-white font-bold py-3 rounded-xl text-xs shadow-md flex items-center justify-center gap-1.5 transition-colors"
                   >
                     <Download className="w-4 h-4" />
@@ -603,16 +464,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     onClose();
                     onGoToAccount();
                   }}
-                  className="w-full bg-[#E2136E] hover:bg-[#C40E5D] text-white font-semibold py-3.5 rounded-xl text-sm shadow-lg shadow-pink-500/20 flex items-center justify-center gap-2 transition-colors"
+                  className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3.5 rounded-xl text-sm shadow-lg flex items-center justify-center gap-2 transition-colors"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   <span>Track Order &amp; View Keys in Account</span>
-                </button>
-                <button
-                  onClick={handleCloseDrawer}
-                  className="w-full bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold py-3 rounded-xl text-xs transition-colors"
-                >
-                  Back to Storefront
                 </button>
               </div>
             </div>
@@ -630,7 +485,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
                 <div className="flex justify-between text-base font-bold text-slate-900 dark:text-white">
                   <span>Total Payable</span>
-                  <span className="text-[#E2136E] dark:text-pink-400 tabular-nums">
+                  <span className="text-[#f26522] tabular-nums">
                     ৳{total.toLocaleString()}
                   </span>
                 </div>
@@ -640,9 +495,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             {step === 'cart' ? (
               <button
                 onClick={() => setStep('gateway')}
-                className="w-full bg-gradient-to-r from-[#E2136E] to-[#C40E5D] hover:opacity-95 text-white font-bold py-3.5 rounded-xl text-sm transition-all shadow-lg shadow-pink-500/25 flex items-center justify-center gap-2"
+                className="w-full bg-gradient-to-r from-[#f26522] to-[#e04f0f] hover:opacity-95 text-white font-bold py-3.5 rounded-xl text-sm transition-all shadow-lg shadow-orange-500/25 flex items-center justify-center gap-2"
               >
-                <span>Pay with bKash</span>
+                <span>Pay Now with Secure Gateway</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
@@ -673,27 +528,27 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       className="w-2/3 bg-slate-900 dark:bg-blue-600 hover:opacity-95 disabled:opacity-60 text-white font-bold py-3.5 rounded-xl text-sm shadow-lg transition-all flex items-center justify-center gap-2"
                     >
                       <LogIn className="w-4 h-4" />
-                      <span>{signingIn ? 'Signing In...' : 'Sign In First to Confirm'}</span>
+                      <span>{signingIn ? 'Signing In...' : 'Sign In First to Pay'}</span>
                     </button>
                   ) : (
                     <button
                       type="submit"
-                      form="bkash-gateway-form"
+                      form="rupantorpay-gateway-form"
                       disabled={submitting}
-                      className="w-2/3 bg-gradient-to-r from-[#E2136E] to-[#C40E5D] hover:opacity-95 disabled:opacity-60 text-white font-bold py-3.5 rounded-xl text-sm shadow-lg shadow-pink-500/25 transition-all flex items-center justify-center gap-2"
+                      className="w-2/3 bg-gradient-to-r from-[#f26522] to-[#e04f0f] hover:opacity-95 disabled:opacity-60 text-white font-bold py-3.5 rounded-xl text-sm shadow-lg shadow-orange-500/25 transition-all flex items-center justify-center gap-2"
                     >
                       <Lock className="w-4 h-4" />
                       <span>
                         {submitting
-                          ? 'Submitting Payment...'
-                          : `Confirm Payment · ৳${total.toLocaleString()}`}
+                          ? 'Redirecting to Secure Payment...'
+                          : `Pay Now · ৳${total.toLocaleString()}`}
                       </span>
                     </button>
                   )}
                 </div>
                 <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#E2136E]" />
-                  <span>Secured Manual Verification · Net Zen Bd</span>
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Secured by Automated Digital Gateway · Net Zen Bd</span>
                 </div>
               </div>
             )}
@@ -702,7 +557,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       </div>
 
       <OrderReceiptModal
-        order={receiptOpen ? createdOrder : null}
+        order={receiptOpen ? completedOrder || null : null}
         onClose={() => setReceiptOpen(false)}
       />
     </div>

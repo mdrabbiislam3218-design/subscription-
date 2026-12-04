@@ -52,7 +52,7 @@ export const OrdersPortal: React.FC<OrdersPortalProps> = ({ orders, onShopMore }
         return (
           <span className="text-xs font-bold text-blue-600 dark:text-blue-400 flex items-center gap-1">
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Preparing Delivery</span>
+            <span>Processing (Payment Verified)</span>
           </span>
         );
       case 'Rejected':
@@ -82,7 +82,7 @@ export const OrdersPortal: React.FC<OrdersPortalProps> = ({ orders, onShopMore }
             <span>My License Keys &amp; Orders</span>
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Track your bKash payment verification and access admin-delivered keys or account credentials.
+            Track your order status (Processing / Delivered) and access admin-delivered keys or account credentials.
           </p>
         </div>
         <button
@@ -101,7 +101,7 @@ export const OrdersPortal: React.FC<OrdersPortalProps> = ({ orders, onShopMore }
           </div>
           <h3 className="text-lg font-bold text-slate-800 dark:text-slate-200">No Orders Placed Yet</h3>
           <p className="text-sm text-slate-500 max-w-md mx-auto">
-            When you purchase a digital product via bKash and Admin verifies your payment, your keys or account credentials will appear here.
+            When you purchase a digital product via secure auto checkout, your order status will show Processing and Admin will deliver your keys or account credentials right here.
           </p>
           <button
             onClick={onShopMore}
@@ -275,8 +275,10 @@ export const OrdersPortal: React.FC<OrdersPortalProps> = ({ orders, onShopMore }
                   </div>
                   <p className="text-slate-500 dark:text-slate-400">
                     {order.status === 'Rejected'
-                      ? 'Your bKash Transaction ID could not be verified. Please contact WhatsApp support (01307789447) with your payment screenshot.'
-                      : 'Admin is verifying your bKash TrxID. Your generated key or account credentials will appear right here as soon as Admin sends them.'}
+                      ? 'Your payment could not be verified. Please contact WhatsApp support (01307789447) with your payment receipt.'
+                      : order.status === 'Processing'
+                        ? 'Payment verified securely! Your order is Processing — Admin will deliver your license key or account credentials right here shortly.'
+                        : 'Awaiting payment verification. Your generated key or account credentials will appear right here as soon as Admin sends them.'}
                   </p>
                 </div>
               )}
