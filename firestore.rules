@@ -179,7 +179,7 @@ service cloud.firestore {
     match /resellerRequests/{requestId} {
       allow get: if isSignedIn() && isValidId(requestId) && (resource.data.uid == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow create: if isSignedIn() && isValidId(requestId) && incoming().uid == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(requestId) && (incoming().uid == request.auth.uid || isAdmin());
       allow update, delete: if isAdmin() && isValidId(requestId);
     }
   }

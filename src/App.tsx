@@ -157,7 +157,16 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [firestoreWarning, setFirestoreWarning] = useState<string | null>(null);
   const [usersList, setUsersList] = useState<
-    { uid: string; email: string; displayName: string; phoneNumber: string; balance: number; createdAt: string }[]
+    {
+      uid: string;
+      email: string;
+      displayName: string;
+      phoneNumber: string;
+      balance: number;
+      createdAt: string;
+      isReseller?: boolean;
+      shopName?: string;
+    }[]
   >([]);
   const [maintenanceConfig, setMaintenanceConfig] = useState<MaintenanceConfig>(() => {
     try {
@@ -328,6 +337,8 @@ export default function App() {
             phoneNumber: string;
             balance: number;
             createdAt: string;
+            isReseller?: boolean;
+            shopName?: string;
           }[] = [];
           snap.forEach((d) => {
             const data = d.data();
@@ -337,7 +348,9 @@ export default function App() {
               displayName: data.displayName || 'Customer',
               phoneNumber: data.phoneNumber || '',
               balance: typeof data.balance === 'number' ? data.balance : 0,
-              createdAt: data.createdAt || ''
+              createdAt: data.createdAt || '',
+              isReseller: Boolean(data.isReseller),
+              shopName: data.shopName || ''
             });
           });
           setUsersList(list);
@@ -354,7 +367,9 @@ export default function App() {
                     displayName: user.displayName || 'Admin',
                     phoneNumber: userProfile?.phoneNumber || '',
                     balance: userProfile?.balance ?? 0,
-                    createdAt: new Date().toISOString()
+                    createdAt: new Date().toISOString(),
+                    isReseller: Boolean(userProfile?.isReseller),
+                    shopName: userProfile?.shopName || ''
                   }
                 ]
           );
@@ -1173,6 +1188,104 @@ export default function App() {
     });
   };
 
+  const handleToggleUserReseller = async (
+    targetUid: string,
+    isReseller: boolean,
+    shopName = ''
+  ) => {
+    if (!isAdmin) return;
+    const finalShopName = isReseller
+      ? (shopName.trim() || 'Net Zen Wholesale Partner')
+      : '';
+
+    // 1. Update user document in Firestore users/{targetUid}
+    try {
+      await setDoc(
+        doc(db, 'users', targetUid),
+        { isReseller, shopName: finalShopName },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Could not update user reseller status in Firestore:', err);
+    }
+
+    // 2. Check if user has an existing reseller request
+    const existing = resellerRequests.find((r) => r.uid === targetUid);
+    if (existing) {
+      try {
+        await setDoc(
+          doc(db, 'resellerRequests', existing.id),
+          {
+            status: isReseller ? 'Approved' : 'Rejected',
+            shopName: isReseller ? finalShopName : existing.shopName,
+            updatedAt: new Date().toISOString()
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        console.warn('Could not update resellerRequests in Firestore:', err);
+      }
+
+      setResellerRequests((prev) => {
+        const updated = prev.map((r) =>
+          r.uid === targetUid
+            ? {
+                ...r,
+                status: (isReseller ? 'Approved' : 'Rejected') as ResellerRequest['status'],
+                shopName: isReseller ? finalShopName : r.shopName
+              }
+            : r
+        );
+        try {
+          localStorage.setItem('netzenbd_reseller_requests', JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+    } else if (isReseller) {
+      // Create an approved record for tracking
+      const targetUser = usersList.find((u) => u.uid === targetUid);
+      const directReq: ResellerRequest = {
+        id: `reseller-direct-${Date.now()}`,
+        uid: targetUid,
+        name: targetUser?.displayName || 'Direct Admin Grant',
+        shopName: finalShopName,
+        phone: targetUser?.phoneNumber || 'Admin Assigned',
+        volume: 'Direct VIP Partner',
+        amount: 0,
+        status: 'Approved',
+        createdAt: new Date().toISOString()
+      };
+
+      try {
+        await setDoc(doc(db, 'resellerRequests', directReq.id), stripUndefined(directReq));
+      } catch (err) {
+        console.warn('Could not create direct reseller request in Firestore:', err);
+      }
+
+      setResellerRequests((prev) => {
+        const updated = [directReq, ...prev.filter((r) => r.uid !== targetUid)];
+        try {
+          localStorage.setItem('netzenbd_reseller_requests', JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+    }
+
+    // 3. Update local usersList state
+    setUsersList((prev) =>
+      prev.map((u) =>
+        u.uid === targetUid ? { ...u, isReseller, shopName: finalShopName } : u
+      )
+    );
+
+    // 4. Update own userProfile if Admin granted it to their own account
+    if (user && user.uid === targetUid) {
+      setUserProfile((prev) =>
+        prev ? { ...prev, isReseller, shopName: finalShopName } : prev
+      );
+    }
+  };
+
   const filteredProducts = productsList.filter((prod) => {
     const matchesCategory =
       selectedCategory === 'All Products' || prod.category === selectedCategory;
@@ -1636,6 +1749,7 @@ export default function App() {
               onUpdateUserBalance={handleUpdateUserBalance}
               onUpdateResellerDiscount={handleUpdateResellerDiscount}
               onUpdateResellerStatus={handleUpdateResellerStatus}
+              onToggleUserReseller={handleToggleUserReseller}
               onAddProduct={handleAddProduct}
               onEditProduct={handleEditProduct}
               onDeleteProduct={handleDeleteProduct}

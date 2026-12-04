@@ -54,6 +54,8 @@ export interface AdminUserRecord {
   phoneNumber: string;
   balance: number;
   createdAt: string;
+  isReseller?: boolean;
+  shopName?: string;
 }
 
 interface AdminPanelProps {
@@ -72,6 +74,7 @@ interface AdminPanelProps {
   onUpdateUserBalance: (targetUid: string, newBalance: number) => Promise<void> | void;
   onUpdateResellerDiscount: (percent: number) => Promise<void> | void;
   onUpdateResellerStatus: (requestId: string, status: 'Approved' | 'Rejected', uid: string, shopName: string) => Promise<void> | void;
+  onToggleUserReseller?: (targetUid: string, isReseller: boolean, shopName?: string) => Promise<void> | void;
   onAddProduct: (product: Product) => Promise<void> | void;
   onEditProduct: (product: Product) => Promise<void> | void;
   onDeleteProduct: (productId: string) => Promise<void> | Promise<string> | void;
@@ -151,6 +154,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onUpdateUserBalance,
   onUpdateResellerDiscount,
   onUpdateResellerStatus,
+  onToggleUserReseller,
   onAddProduct,
   onEditProduct,
   onDeleteProduct,
@@ -165,6 +169,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'users' | 'products' | 'add-product' | 'maintenance' | 'resellers'>('dashboard');
   const [discountInput, setDiscountInput] = useState<string>(String(resellerDiscountPercent || 15));
   const [updatingResellerId, setUpdatingResellerId] = useState<string | null>(null);
+  const [directResellerUid, setDirectResellerUid] = useState<string>('');
+  const [directShopName, setDirectShopName] = useState<string>('');
+  const [grantModalUser, setGrantModalUser] = useState<AdminUserRecord | null>(null);
+  const [grantModalShopName, setGrantModalShopName] = useState<string>('');
+  const [processingResellerUid, setProcessingResellerUid] = useState<string | null>(null);
+  const [userSearchQuery, setUserSearchQuery] = useState<string>('');
   const [orderFilter, setOrderFilter] = useState<'All' | Order['status']>('All');
   const [orderSearch, setOrderSearch] = useState<string>('');
   const [trackQuery, setTrackQuery] = useState<string>('');
@@ -1578,13 +1588,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* Tab: Users & Admin-Verified Balance */}
       {activeTab === 'users' && (
         <div className="space-y-6">
-          <div>
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-              Registered Users &amp; Verified Balance Control
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              All new user accounts start with ৳0 balance. Only Admin can credit or reset a user&apos;s balance after payment verification.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                Registered Users, VIP Reseller &amp; Balance Control
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Manage registered user accounts, grant direct VIP reseller access without fee, and credit/reset wallet balance.
+              </p>
+            </div>
+
+            {/* Quick Search Bar */}
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={userSearchQuery}
+                onChange={(e) => setUserSearchQuery(e.target.value)}
+                placeholder="Search name, email, phone..."
+                className="w-full bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white pl-9 pr-3.5 py-2 rounded-xl text-xs outline-none border border-transparent focus:border-blue-500"
+              />
+            </div>
           </div>
 
           {usersList.length === 0 ? (
@@ -1593,64 +1617,104 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           ) : (
             <div className="space-y-3">
-              {usersList.map((u) => {
-                const draftVal = balanceInputs[u.uid] ?? String(u.balance);
-                return (
-                  <div
-                    key={u.uid}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
-                  >
-                    <div className="space-y-1">
-                      <div className="font-bold text-sm text-slate-900 dark:text-white">
-                        {u.displayName || 'Net Zen Bd User'}
+              {usersList
+                .filter((u) => {
+                  const q = userSearchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (u.displayName || '').toLowerCase().includes(q) ||
+                    (u.email || '').toLowerCase().includes(q) ||
+                    (u.phoneNumber || '').toLowerCase().includes(q) ||
+                    (u.shopName || '').toLowerCase().includes(q) ||
+                    u.uid.toLowerCase().includes(q)
+                  );
+                })
+                .map((u) => {
+                  const draftVal = balanceInputs[u.uid] ?? String(u.balance);
+                  return (
+                    <div
+                      key={u.uid}
+                      className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-sm"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm text-slate-900 dark:text-white">
+                            {u.displayName || 'Net Zen Bd User'}
+                          </span>
+                          {u.isReseller ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-gradient-to-r from-amber-500/20 to-orange-500/20 text-amber-700 dark:text-amber-300 border border-amber-400/40 inline-flex items-center gap-1 shadow-xs">
+                              <Award className="w-3 h-3 text-amber-500 shrink-0" />
+                              VIP Reseller Partner ({u.shopName || 'Wholesale'})
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500">
+                              Regular Customer
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500 font-mono">
+                          {u.email} {u.phoneNumber ? `· 📞 ${u.phoneNumber}` : ''} · UID: {u.uid.slice(0, 10)}...
+                        </div>
+                        <div className="text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1.5 tabular-nums">
+                          <Wallet className="w-3.5 h-3.5" />
+                          <span>Current Verified Balance: ৳{u.balance.toLocaleString()}</span>
+                        </div>
                       </div>
-                      <div className="text-xs text-slate-500 font-mono">
-                        {u.email} · UID: {u.uid.slice(0, 10)}...
-                      </div>
-                      <div className="text-xs font-semibold text-blue-600 dark:text-blue-400 flex items-center gap-1.5 pt-1 tabular-nums">
-                        <Wallet className="w-3.5 h-3.5" />
-                        <span>Current Verified Balance: ৳{u.balance.toLocaleString()}</span>
-                      </div>
-                    </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="number"
-                        min={0}
-                        value={draftVal}
-                        onChange={(e) =>
-                          setBalanceInputs((prev) => ({ ...prev, [u.uid]: e.target.value }))
-                        }
-                        className="w-32 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold outline-none focus:border-blue-500"
-                        placeholder="Amount ৳"
-                      />
-                      <button
-                        type="button"
-                        disabled={updatingUid === u.uid}
-                        onClick={async () => {
-                          setStatusBanner(null);
-                          setUpdatingUid(u.uid);
-                          try {
-                            const amount = Math.max(0, Number(draftVal) || 0);
-                            await onUpdateUserBalance(u.uid, amount);
-                            setStatusBanner({
-                              type: 'success',
-                              text: `Updated verified balance for ${u.email || u.displayName} to ৳${amount.toLocaleString()}.`
-                            });
-                          } catch {
-                            setStatusBanner({
-                              type: 'error',
-                              text: 'Failed to update user balance. Please try again.'
-                            });
-                          } finally {
-                            setUpdatingUid(null);
+                      <div className="flex flex-wrap items-center gap-2">
+                        {/* Direct Reseller Grant / Revoke Buttons */}
+                        {u.isReseller ? (
+                          <button
+                            type="button"
+                            disabled={processingResellerUid === u.uid}
+                            onClick={async () => {
+                              if (!window.confirm(`Are you sure you want to remove VIP Reseller access from ${u.displayName || u.email}?`)) return;
+                              setProcessingResellerUid(u.uid);
+                              setStatusBanner(null);
+                              try {
+                                if (onToggleUserReseller) {
+                                  await onToggleUserReseller(u.uid, false);
+                                }
+                                setStatusBanner({
+                                  type: 'success',
+                                  text: `${u.displayName || u.email}-এর রিসেলার এক্সেস বাতিল করা হয়েছে।`
+                                });
+                              } finally {
+                                setProcessingResellerUid(null);
+                              }
+                            }}
+                            className="bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 px-3 py-2 rounded-xl text-xs font-bold transition-colors"
+                            title="রিসেলার বাতিল করুন"
+                          >
+                            {processingResellerUid === u.uid ? 'Updating...' : 'রিসেলার বাতিল'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={processingResellerUid === u.uid}
+                            onClick={() => {
+                              setGrantModalUser(u);
+                              setGrantModalShopName(`${u.displayName || 'VIP'}'s Store`);
+                            }}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 transition-colors"
+                            title="এই ইউজারকে আবেদন ছাড়াই সরাসরি রিসেলার বানান"
+                          >
+                            <Award className="w-3.5 h-3.5" />
+                            <span>রিসেলার বানান</span>
+                          </button>
+                        )}
+
+                        {/* Balance Controls */}
+                        <input
+                          type="number"
+                          min={0}
+                          value={draftVal}
+                          onChange={(e) =>
+                            setBalanceInputs((prev) => ({ ...prev, [u.uid]: e.target.value }))
                           }
-                        }}
-                        className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors"
-                      >
-                        {updatingUid === u.uid ? 'Saving...' : 'Set Balance'}
-                      </button>
-                      {u.balance > 0 && (
+                          className="w-28 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-mono font-bold outline-none focus:border-blue-500"
+                          placeholder="Amount ৳"
+                        />
                         <button
                           type="button"
                           disabled={updatingUid === u.uid}
@@ -1658,25 +1722,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             setStatusBanner(null);
                             setUpdatingUid(u.uid);
                             try {
-                              await onUpdateUserBalance(u.uid, 0);
-                              setBalanceInputs((prev) => ({ ...prev, [u.uid]: '0' }));
+                              const amount = Math.max(0, Number(draftVal) || 0);
+                              await onUpdateUserBalance(u.uid, amount);
                               setStatusBanner({
                                 type: 'success',
-                                text: `Reset balance for ${u.email || u.displayName} to ৳0.`
+                                text: `Updated verified balance for ${u.email || u.displayName} to ৳${amount.toLocaleString()}.`
+                              });
+                            } catch {
+                              setStatusBanner({
+                                type: 'error',
+                                text: 'Failed to update user balance. Please try again.'
                               });
                             } finally {
                               setUpdatingUid(null);
                             }
                           }}
-                          className="bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 px-3 py-2 rounded-xl text-xs font-semibold hover:bg-red-100"
+                          className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-colors"
                         >
-                          Reset ৳0
+                          {updatingUid === u.uid ? 'Saving...' : 'Set Balance'}
                         </button>
-                      )}
+                        {u.balance > 0 && (
+                          <button
+                            type="button"
+                            disabled={updatingUid === u.uid}
+                            onClick={async () => {
+                              setStatusBanner(null);
+                              setUpdatingUid(u.uid);
+                              try {
+                                await onUpdateUserBalance(u.uid, 0);
+                                setBalanceInputs((prev) => ({ ...prev, [u.uid]: '0' }));
+                                setStatusBanner({
+                                  type: 'success',
+                                  text: `Reset balance for ${u.email || u.displayName} to ৳0.`
+                                });
+                              } finally {
+                                setUpdatingUid(null);
+                              }
+                            }}
+                            className="bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900 px-3 py-2 rounded-xl text-xs font-semibold hover:bg-red-100"
+                          >
+                            Reset ৳0
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           )}
         </div>
@@ -2293,51 +2384,249 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
       {activeTab === 'resellers' && (
-        <div className="space-y-6">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6 max-w-xl">
-            <div className="space-y-1">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Percent className="w-5 h-5 text-blue-600" />
-                <span>Reseller Wholesale Discount Percentage</span>
-              </h3>
-              <p className="text-xs text-slate-500">
-                Set how much percentage (%) discount approved resellers receive off retail product prices across the store.
-              </p>
+        <div className="space-y-8">
+          {/* Top Controls: Discount & Direct Grant */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Card 1: Wholesale Discount % */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6 flex flex-col justify-between">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 text-xs font-bold mb-1">
+                  <Percent className="w-3.5 h-3.5" />
+                  <span>Wholesale Pricing Tier</span>
+                </div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                  Reseller Wholesale Discount Percentage
+                </h3>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  অনুমোদিত সব ভিআইপি রিসেলাররা রিটেইল মূল্যের চেয়ে কত শতাংশ (%) কমে পণ্য কিনবে তা এখান থেকে সেট করুন।
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 pt-2">
+                <div className="relative">
+                  <input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={discountInput}
+                    onChange={(e) => setDiscountInput(e.target.value)}
+                    className="w-32 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-bold font-mono outline-none"
+                    placeholder="15"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">%</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setStatusBanner(null);
+                    await onUpdateResellerDiscount(Number(discountInput) || 15);
+                    setStatusBanner({ type: 'success', text: `রিসেলার ডিসকাউন্ট সফলভাবে ${discountInput}% সেট করা হয়েছে!` });
+                  }}
+                  className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-5 py-2.5 rounded-xl text-xs transition-colors shadow-sm"
+                >
+                  Save Discount %
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <input
-                type="number"
-                min={0}
-                max={90}
-                value={discountInput}
-                onChange={(e) => setDiscountInput(e.target.value)}
-                className="w-36 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-bold font-mono outline-none"
-                placeholder="15"
-              />
-              <span className="text-sm font-bold text-slate-700 dark:text-slate-300">% OFF</span>
-              <button
-                type="button"
-                onClick={async () => {
-                  setStatusBanner(null);
-                  await onUpdateResellerDiscount(Number(discountInput) || 15);
-                  setStatusBanner({ type: 'success', text: `Reseller discount set to ${discountInput}% successfully!` });
-                }}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-5 py-2.5 rounded-xl text-xs transition-colors"
-              >
-                Save Discount %
-              </button>
+            {/* Card 2: Direct Reseller Grant (No Application Required) */}
+            <div className="bg-gradient-to-br from-emerald-950/30 via-slate-900 to-slate-900 border border-emerald-500/30 rounded-3xl p-6 sm:p-8 shadow-sm space-y-5">
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-bold mb-1">
+                  <Store className="w-3.5 h-3.5" />
+                  <span>Direct Admin Grant</span>
+                </div>
+                <h3 className="text-lg font-bold text-white">
+                  সরাসরি রিসেলার বানান (আবেদন ছাড়া)
+                </h3>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  যেকোনো সাধারণ গ্রাহককে আবেদন ফি বা রিকোয়েস্ট ছাড়াই সরাসরি ভিআইপি রিসেলার স্ট্যাটাস দিন।
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-300 block mb-1">
+                    ইউজার সিলেক্ট করুন ({usersList.filter((u) => !u.isReseller).length} জন সাধারণ গ্রাহক উপলব্ধ)
+                  </label>
+                  <select
+                    value={directResellerUid}
+                    onChange={(e) => {
+                      setDirectResellerUid(e.target.value);
+                      const target = usersList.find((u) => u.uid === e.target.value);
+                      if (target) {
+                        setDirectShopName(`${target.displayName || 'VIP'}'s Store`);
+                      }
+                    }}
+                    className="w-full bg-slate-800 text-white px-3.5 py-2.5 rounded-xl border border-slate-700 text-xs outline-none focus:border-emerald-500"
+                  >
+                    <option value="">-- ইউজার বেছে নিন --</option>
+                    {usersList
+                      .filter((u) => !u.isReseller)
+                      .map((u) => (
+                        <option key={u.uid} value={u.uid}>
+                          {u.displayName || 'User'} ({u.email})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-slate-300 block mb-1">
+                    দোকান বা পেজের নাম (Shop Name)
+                  </label>
+                  <input
+                    type="text"
+                    value={directShopName}
+                    onChange={(e) => setDirectShopName(e.target.value)}
+                    placeholder="যেমন: Dhaka Digital Tech Store"
+                    className="w-full bg-slate-800 text-white px-3.5 py-2.5 rounded-xl border border-slate-700 text-xs outline-none focus:border-emerald-500 placeholder-slate-500"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!directResellerUid || processingResellerUid === directResellerUid}
+                  onClick={async () => {
+                    if (!directResellerUid) return;
+                    setProcessingResellerUid(directResellerUid);
+                    setStatusBanner(null);
+                    try {
+                      if (onToggleUserReseller) {
+                        await onToggleUserReseller(
+                          directResellerUid,
+                          true,
+                          directShopName || 'VIP Wholesale Partner'
+                        );
+                      }
+                      const matched = usersList.find((u) => u.uid === directResellerUid);
+                      setStatusBanner({
+                        type: 'success',
+                        text: `${matched?.displayName || matched?.email || 'ইউজার'}-কে সফলভাবে আবেদন ছাড়া সরাসরি ভিআইপি রিসেলার বানানো হয়েছে!`
+                      });
+                      setDirectResellerUid('');
+                      setDirectShopName('');
+                    } finally {
+                      setProcessingResellerUid(null);
+                    }
+                  }}
+                  className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold py-2.5 rounded-xl text-xs shadow-md transition-colors flex items-center justify-center gap-2"
+                >
+                  <Award className="w-4 h-4" />
+                  <span>
+                    {processingResellerUid === directResellerUid
+                      ? 'Updating...'
+                      : 'সরাসরি VIP রিসেলার অনুমোদন দিন'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
 
+          {/* Active VIP Resellers Directory */}
           <div className="space-y-4">
-            <h3 className="text-xl font-bold text-slate-900 dark:text-white">
-              B2B Reseller Applications ({resellerRequests.length})
-            </h3>
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Award className="w-5 h-5 text-amber-500" />
+                  <span>সক্রিয় ভিআইপি রিসেলার তালিকা ({usersList.filter((u) => u.isReseller).length})</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  যাদের বর্তমানে রিসেলার ড্যাশবোর্ড এবং {resellerDiscountPercent}% পাইকারি ডিসকাউন্ট চালু আছে
+                </p>
+              </div>
+            </div>
+
+            {usersList.filter((u) => u.isReseller).length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-10 text-center text-slate-500 text-sm space-y-2">
+                <Store className="w-10 h-10 text-slate-400 mx-auto opacity-40" />
+                <p>বর্তমানে কোনো সক্রিয় রিসেলার নেই।</p>
+                <p className="text-xs text-slate-400">
+                  উপরের ফর্ম থেকে অথবা ইউজার তালিকা থেকে যেকোনো গ্রাহককে সরাসরি রিসেলার বানাতে পারেন।
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {usersList
+                  .filter((u) => u.isReseller)
+                  .map((r) => (
+                    <div
+                      key={r.uid}
+                      className="bg-white dark:bg-slate-900 border border-amber-500/30 rounded-2xl p-5 shadow-sm space-y-4 flex flex-col justify-between"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-400/30 text-xs font-bold">
+                            <Award className="w-3.5 h-3.5 text-amber-500" />
+                            VIP Reseller
+                          </span>
+                          <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                            {resellerDiscountPercent}% OFF
+                          </span>
+                        </div>
+
+                        <div>
+                          <h4 className="font-bold text-base text-slate-900 dark:text-white">
+                            {r.shopName || 'Wholesale Store'}
+                          </h4>
+                          <p className="text-xs text-slate-500">{r.displayName || 'Partner'}</p>
+                        </div>
+
+                        <div className="text-xs text-slate-500 space-y-0.5 font-mono pt-1">
+                          <div>✉️ {r.email}</div>
+                          {r.phoneNumber && <div>📞 {r.phoneNumber}</div>}
+                          <div>💰 ব্যালেন্স: ৳{r.balance.toLocaleString()}</div>
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                        <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
+                          <CheckCircle className="w-3.5 h-3.5" /> একটিভ পার্টনার
+                        </span>
+                        <button
+                          type="button"
+                          disabled={processingResellerUid === r.uid}
+                          onClick={async () => {
+                            if (!window.confirm(`Are you sure you want to revoke VIP Reseller status from ${r.displayName || r.email}?`)) return;
+                            setProcessingResellerUid(r.uid);
+                            setStatusBanner(null);
+                            try {
+                              if (onToggleUserReseller) {
+                                await onToggleUserReseller(r.uid, false);
+                              }
+                              setStatusBanner({
+                                type: 'success',
+                                text: `${r.displayName || r.email}-এর রিসেলার সুবিধা বাতিল করা হয়েছে।`
+                              });
+                            } finally {
+                              setProcessingResellerUid(null);
+                            }
+                          }}
+                          className="bg-red-50 hover:bg-red-100 dark:bg-red-950/40 dark:hover:bg-red-900/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors"
+                        >
+                          {processingResellerUid === r.uid ? 'Revoking...' : 'রিসেলার বাতিল'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          {/* B2B Reseller Applications (from payment fee) */}
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+                B2B Reseller Fee Applications ({resellerRequests.length})
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                যেসব গ্রাহক ওয়েবসাইট থেকে ৳১৫ ফি দিয়ে আবেদন করেছেন তাদের রিকোয়েস্ট
+              </p>
+            </div>
 
             {resellerRequests.length === 0 ? (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500 text-sm">
-                No reseller applications received yet.
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-10 text-center text-slate-500 text-sm">
+                ফি দিয়ে জমা দেওয়া কোনো নতুন আবেদন নেই।
               </div>
             ) : (
               <div className="space-y-3">
@@ -2412,6 +2701,98 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Grant Reseller Modal Dialog */}
+      {grantModalUser && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
+                <Award className="w-5 h-5" />
+                <h3 className="font-bold text-lg text-slate-900 dark:text-white">
+                  সরাসরি ভিআইপি রিসেলার বানান
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGrantModalUser(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-500 leading-relaxed">
+              কোনো আবেদন বা ফি ছাড়াই <strong className="text-slate-800 dark:text-slate-200">{grantModalUser.displayName || grantModalUser.email}</strong> কে সরাসরি VIP Reseller Partner হিসেবে যুক্ত করুন।
+            </p>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                  ইউজার ইমেইল
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={grantModalUser.email}
+                  className="w-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-3.5 py-2.5 rounded-xl text-xs font-mono outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block mb-1">
+                  দোকান বা পেজের নাম (Shop Name)
+                </label>
+                <input
+                  type="text"
+                  value={grantModalShopName}
+                  onChange={(e) => setGrantModalShopName(e.target.value)}
+                  placeholder="যেমন: Dhaka Digital Tech Store"
+                  className="w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-white px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setGrantModalUser(null)}
+                className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                বাতিল (Cancel)
+              </button>
+              <button
+                type="button"
+                disabled={processingResellerUid === grantModalUser.uid}
+                onClick={async () => {
+                  setProcessingResellerUid(grantModalUser.uid);
+                  setStatusBanner(null);
+                  try {
+                    if (onToggleUserReseller) {
+                      await onToggleUserReseller(
+                        grantModalUser.uid,
+                        true,
+                        grantModalShopName || `${grantModalUser.displayName || 'VIP'}'s Store`
+                      );
+                    }
+                    setStatusBanner({
+                      type: 'success',
+                      text: `${grantModalUser.displayName || grantModalUser.email} কে সফলভাবে VIP রিসেলার হিসেবে যুক্ত করা হয়েছে!`
+                    });
+                    setGrantModalUser(null);
+                  } finally {
+                    setProcessingResellerUid(null);
+                  }
+                }}
+                className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold px-5 py-2.5 rounded-xl text-xs shadow-md transition-colors flex items-center gap-2"
+              >
+                <Award className="w-4 h-4" />
+                <span>{processingResellerUid === grantModalUser.uid ? 'Saving...' : 'রিসেলার অনুমোদন দিন'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
