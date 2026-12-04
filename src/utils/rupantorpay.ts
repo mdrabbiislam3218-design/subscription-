@@ -53,6 +53,45 @@ export function clearPendingCheckout(): void {
   }
 }
 
+export const PENDING_RESELLER_APP_KEY = 'netzenbd_reseller_pending_app';
+
+export interface PendingResellerApp {
+  id: string;
+  uid: string;
+  name: string;
+  shopName: string;
+  phone: string;
+  volume: string;
+  amount: number;
+  createdAt: string;
+}
+
+export function savePendingResellerApp(draft: PendingResellerApp): void {
+  try {
+    localStorage.setItem(PENDING_RESELLER_APP_KEY, JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadPendingResellerApp(): PendingResellerApp | null {
+  try {
+    const raw = localStorage.getItem(PENDING_RESELLER_APP_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as PendingResellerApp;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingResellerApp(): void {
+  try {
+    localStorage.removeItem(PENDING_RESELLER_APP_KEY);
+  } catch {
+    // Ignore storage removal errors
+  }
+}
+
 export async function createRupantorPayCheckout(params: {
   fullname: string;
   email: string;

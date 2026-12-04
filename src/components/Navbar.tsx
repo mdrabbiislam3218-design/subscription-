@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShoppingBag, Search, Sun, Moon, Menu, X, ShieldCheck, MessageCircle, User, Package, Key, Briefcase, BookOpen } from 'lucide-react';
+import { ShoppingBag, Search, Sun, Moon, Menu, X, ShieldCheck, MessageCircle, User, Package, Key, Briefcase, BookOpen, Award } from 'lucide-react';
 import { CartItem } from '../types';
 import { BrandLogo } from './BrandLogo';
 
@@ -14,6 +14,14 @@ interface NavbarProps {
   onToggleDarkMode: () => void;
   onOpenWhatsApp: () => void;
   isAdmin: boolean;
+  userProfile?: {
+    balance: number;
+    displayName: string;
+    phoneNumber: string;
+    email: string;
+    isReseller?: boolean;
+    shopName?: string;
+  } | null;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -26,7 +34,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   darkMode,
   onToggleDarkMode,
   onOpenWhatsApp,
-  isAdmin
+  isAdmin,
+  userProfile
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const totalCartCount = cartItems.reduce((acc, item) => acc + item.quantity, 0);
@@ -111,7 +120,20 @@ export const Navbar: React.FC<NavbarProps> = ({
               className={`hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${currentTab === 'orders' ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''}`}
             >
               <Key className="w-3.5 h-3.5" />
-              My Keys & Orders
+              My Keys &amp; Orders
+            </button>
+            <button
+              onClick={() => onSelectTab('account')}
+              className={`hover:text-blue-600 dark:hover:text-blue-400 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${currentTab === 'account' ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''}`}
+            >
+              <User className="w-3.5 h-3.5" />
+              <span>Account</span>
+              {userProfile?.isReseller && (
+                <span className="inline-flex items-center gap-1 bg-gradient-to-r from-amber-500 to-orange-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow-xs">
+                  <Award className="w-3 h-3 text-amber-200" />
+                  VIP Reseller
+                </span>
+              )}
             </button>
             {isAdmin && (
               <button
@@ -211,7 +233,22 @@ export const Navbar: React.FC<NavbarProps> = ({
               className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2 ${currentTab === 'orders' ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600' : 'text-slate-700 dark:text-slate-300'}`}
             >
               <Key className="w-4 h-4" />
-              My Keys & Orders
+              My Keys &amp; Orders
+            </button>
+            <button
+              onClick={() => { onSelectTab('account'); setMobileMenuOpen(false); }}
+              className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium flex items-center justify-between ${currentTab === 'account' ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-600' : 'text-slate-700 dark:text-slate-300'}`}
+            >
+              <span className="flex items-center gap-2">
+                <User className="w-4 h-4" />
+                My Account
+              </span>
+              {userProfile?.isReseller && (
+                <span className="inline-flex items-center gap-1 bg-gradient-to-r from-amber-500 to-orange-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+                  <Award className="w-3 h-3 text-amber-200" />
+                  VIP Reseller
+                </span>
+              )}
             </button>
             {isAdmin && (
               <button
@@ -291,12 +328,20 @@ export const Navbar: React.FC<NavbarProps> = ({
         ) : (
           <button
             onClick={() => onSelectTab('account')}
-            className={`flex flex-col items-center gap-1 text-[11px] font-medium ${currentTab === 'account' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}
+            className={`relative flex flex-col items-center gap-1 text-[11px] font-medium ${currentTab === 'account' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}
           >
-            <div className="p-1">
+            <div className="relative p-1">
               <User className="w-5 h-5" />
+              {userProfile?.isReseller && (
+                <Award className="absolute -top-1 -right-1 w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+              )}
             </div>
-            <span>Account</span>
+            <span className="flex items-center gap-0.5">
+              Account
+              {userProfile?.isReseller && (
+                <span className="text-[9px] font-bold text-amber-600 dark:text-amber-400">VIP</span>
+              )}
+            </span>
           </button>
         )}
       </div>

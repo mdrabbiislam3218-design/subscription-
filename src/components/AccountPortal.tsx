@@ -18,7 +18,8 @@ import {
   Eye,
   EyeOff,
   Receipt,
-  Download
+  Download,
+  Award
 } from 'lucide-react';
 import { formatOrderDateTime } from '../utils/dateTime';
 import { OrderReceiptModal } from './OrderReceiptModal';
@@ -26,7 +27,14 @@ import { downloadReceiptImage } from '../utils/receiptGenerator';
 
 interface AccountPortalProps {
   user: any;
-  userProfile: { balance: number; displayName: string; phoneNumber: string; email: string } | null;
+  userProfile: {
+    balance: number;
+    displayName: string;
+    phoneNumber: string;
+    email: string;
+    isReseller?: boolean;
+    shopName?: string;
+  } | null;
   orders: Order[];
   onShopMore: () => void;
   onLogin: () => void;
@@ -146,6 +154,12 @@ export const AccountPortal: React.FC<AccountPortalProps> = ({
               <span className="text-emerald-300 text-xs font-semibold flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5" /> Verified Account
               </span>
+              {userProfile?.isReseller && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-orange-500/25 text-orange-300 border border-orange-500/40 text-xs font-bold">
+                  <Award className="w-3.5 h-3.5 text-orange-400" />
+                  <span>VIP Reseller ({userProfile.shopName || 'Wholesale'})</span>
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-300 flex items-center justify-center sm:justify-start gap-2">
               <Mail className="w-3.5 h-3.5" />

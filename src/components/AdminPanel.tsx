@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { DeliveredCredential, Order, Product, ProductDeliveryFormat } from '../types';
+import { DeliveredCredential, Order, Product, ProductDeliveryFormat, ResellerRequest } from '../types';
 import {
   ShieldCheck,
   Package,
@@ -27,7 +27,11 @@ import {
   RefreshCw,
   Power,
   Wrench,
-  Eye
+  Eye,
+  Briefcase,
+  Percent,
+  Store,
+  Award
 } from 'lucide-react';
 import { MaintenanceConfig } from '../types';
 import { isAdminEmail } from '../firebase';
@@ -57,6 +61,8 @@ interface AdminPanelProps {
   orders: Order[];
   products: Product[];
   usersList: AdminUserRecord[];
+  resellerRequests: ResellerRequest[];
+  resellerDiscountPercent: number;
   onUpdateOrderStatus: (orderId: string, newStatus: Order['status']) => Promise<void> | void;
   onDeliverOrder: (
     orderId: string,
@@ -64,9 +70,11 @@ interface AdminPanelProps {
     status: Order['status']
   ) => Promise<void> | void;
   onUpdateUserBalance: (targetUid: string, newBalance: number) => Promise<void> | void;
+  onUpdateResellerDiscount: (percent: number) => Promise<void> | void;
+  onUpdateResellerStatus: (requestId: string, status: 'Approved' | 'Rejected', uid: string, shopName: string) => Promise<void> | void;
   onAddProduct: (product: Product) => Promise<void> | void;
   onEditProduct: (product: Product) => Promise<void> | void;
-  onDeleteProduct: (productId: string) => Promise<void> | void;
+  onDeleteProduct: (productId: string) => Promise<void> | Promise<string> | void;
   onLookupOrderById?: (orderId: string) => Promise<Order | null>;
   onRefreshOrders?: () => Promise<{ count: number; restricted: boolean }>;
   firestoreWarning?: string | null;
@@ -136,9 +144,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   orders,
   products,
   usersList,
+  resellerRequests,
+  resellerDiscountPercent,
   onUpdateOrderStatus,
   onDeliverOrder,
   onUpdateUserBalance,
+  onUpdateResellerDiscount,
+  onUpdateResellerStatus,
   onAddProduct,
   onEditProduct,
   onDeleteProduct,
@@ -150,7 +162,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onSaveMaintenance,
   onPreviewMaintenance
 }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'users' | 'products' | 'add-product' | 'maintenance'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'orders' | 'users' | 'products' | 'add-product' | 'maintenance' | 'resellers'>('dashboard');
+  const [discountInput, setDiscountInput] = useState<string>(String(resellerDiscountPercent || 15));
+  const [updatingResellerId, setUpdatingResellerId] = useState<string | null>(null);
   const [orderFilter, setOrderFilter] = useState<'All' | Order['status']>('All');
   const [orderSearch, setOrderSearch] = useState<string>('');
   const [trackQuery, setTrackQuery] = useState<string>('');
@@ -996,6 +1010,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <Power className="w-3.5 h-3.5" />
           <span>ওয়েবসাইট টারমিনেট</span>
           {maintenanceIsLive && <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />}
+        </button>
+        <button
+          onClick={() => setActiveTab('resellers')}
+          className={`px-5 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all flex items-center gap-1.5 ${
+            activeTab === 'resellers'
+              ? 'bg-blue-600 text-white shadow'
+              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+          }`}
+        >
+          <Briefcase className="w-3.5 h-3.5" />
+          <span>Reseller Requests ({resellerRequests.filter((r) => r.status === 'Pending').length})</span>
         </button>
       </div>
 
@@ -2264,6 +2289,129 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <strong>অটোমেটিক চালু সুবিধা:</strong> নির্ধারিত কাউন্টডাউন শেষ হওয়ার সাথে সাথে কোনো বাটনে চাপ দেওয়া ছাড়াই ওয়েবসাইট অটোমেটিক সবার জন্য খুলে যাবে। এডমিনরা যেকোনো সময় এডমিন প্যানেলে প্রবেশ করতে পারবেন।
               </div>
             </div>
+          </div>
+        </div>
+      )}
+      {activeTab === 'resellers' && (
+        <div className="space-y-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6 max-w-xl">
+            <div className="space-y-1">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Percent className="w-5 h-5 text-blue-600" />
+                <span>Reseller Wholesale Discount Percentage</span>
+              </h3>
+              <p className="text-xs text-slate-500">
+                Set how much percentage (%) discount approved resellers receive off retail product prices across the store.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <input
+                type="number"
+                min={0}
+                max={90}
+                value={discountInput}
+                onChange={(e) => setDiscountInput(e.target.value)}
+                className="w-36 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-bold font-mono outline-none"
+                placeholder="15"
+              />
+              <span className="text-sm font-bold text-slate-700 dark:text-slate-300">% OFF</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  setStatusBanner(null);
+                  await onUpdateResellerDiscount(Number(discountInput) || 15);
+                  setStatusBanner({ type: 'success', text: `Reseller discount set to ${discountInput}% successfully!` });
+                }}
+                className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-5 py-2.5 rounded-xl text-xs transition-colors"
+              >
+                Save Discount %
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            <h3 className="text-xl font-bold text-slate-900 dark:text-white">
+              B2B Reseller Applications ({resellerRequests.length})
+            </h3>
+
+            {resellerRequests.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-12 text-center text-slate-500 text-sm">
+                No reseller applications received yet.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {resellerRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-bold text-sm text-slate-900 dark:text-white">
+                          {req.name} ({req.shopName})
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                            req.status === 'Approved'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                              : req.status === 'Rejected'
+                                ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 font-mono">
+                        Phone: {req.phone} · Volume: {req.volume} · Fee: ৳{req.amount} · TrxID: {req.trxId || 'N/A'}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {req.status !== 'Approved' && (
+                        <button
+                          type="button"
+                          disabled={updatingResellerId === req.id}
+                          onClick={async () => {
+                            setUpdatingResellerId(req.id);
+                            setStatusBanner(null);
+                            try {
+                              await onUpdateResellerStatus(req.id, 'Approved', req.uid, req.shopName);
+                              setStatusBanner({ type: 'success', text: `Approved reseller application for ${req.shopName}!` });
+                            } finally {
+                              setUpdatingResellerId(null);
+                            }
+                          }}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl text-xs transition-colors"
+                        >
+                          Approve
+                        </button>
+                      )}
+                      {req.status !== 'Rejected' && (
+                        <button
+                          type="button"
+                          disabled={updatingResellerId === req.id}
+                          onClick={async () => {
+                            setUpdatingResellerId(req.id);
+                            setStatusBanner(null);
+                            try {
+                              await onUpdateResellerStatus(req.id, 'Rejected', req.uid, req.shopName);
+                              setStatusBanner({ type: 'success', text: `Rejected reseller application for ${req.shopName}.` });
+                            } finally {
+                              setUpdatingResellerId(null);
+                            }
+                          }}
+                          className="bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-2 rounded-xl text-xs transition-colors"
+                        >
+                          Reject
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

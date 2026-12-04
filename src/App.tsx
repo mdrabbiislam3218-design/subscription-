@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { CATEGORIES, PRODUCTS, REVIEWS } from './data';
-import { Product, CartItem, Order, DeliveredCredential, MaintenanceConfig } from './types';
+import { Product, CartItem, Order, DeliveredCredential, MaintenanceConfig, ResellerRequest } from './types';
 import {
   auth,
   googleProvider,
@@ -68,7 +68,12 @@ import {
 import {
   clearPendingCheckout,
   loadPendingCheckout,
-  verifyRupantorPayPayment
+  verifyRupantorPayPayment,
+  createRupantorPayCheckout,
+  savePendingResellerApp,
+  loadPendingResellerApp,
+  clearPendingResellerApp,
+  PendingResellerApp
 } from './utils/rupantorpay';
 import { downloadReceiptImage } from './utils/receiptGenerator';
 
@@ -120,7 +125,25 @@ export default function App() {
     displayName: string;
     phoneNumber: string;
     email: string;
+    isReseller?: boolean;
+    shopName?: string;
   } | null>(null);
+  const [resellerRequests, setResellerRequests] = useState<ResellerRequest[]>(() => {
+    try {
+      const saved = localStorage.getItem('netzenbd_reseller_requests');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [resellerDiscountPercent, setResellerDiscountPercent] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem('netzenbd_reseller_discount');
+      return saved ? Number(saved) || 15 : 15;
+    } catch {
+      return 15;
+    }
+  });
   const [currentTab, setCurrentTab] = useState<string>('shop');
   const [selectedCategory, setSelectedCategory] = useState<string>('All Products');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -176,7 +199,9 @@ export default function App() {
               balance: typeof data.balance === 'number' ? data.balance : 0,
               displayName: data.displayName || firebaseUser.displayName || '',
               phoneNumber: data.phoneNumber || '',
-              email: data.email || firebaseUser.email || ''
+              email: data.email || firebaseUser.email || '',
+              isReseller: Boolean(data.isReseller),
+              shopName: data.shopName || ''
             });
           } else {
             const initialProfile = {
@@ -280,7 +305,9 @@ export default function App() {
             balance: typeof data.balance === 'number' ? data.balance : 0,
             displayName: data.displayName || user.displayName || '',
             phoneNumber: data.phoneNumber || '',
-            email: data.email || user.email || ''
+            email: data.email || user.email || '',
+            isReseller: Boolean(data.isReseller),
+            shopName: data.shopName || ''
           });
         }
       },
@@ -374,6 +401,126 @@ export default function App() {
       }
     );
     return () => unsubscribe();
+  }, []);
+
+  // Reseller requests real-time sync
+  useEffect(() => {
+    if (!user) {
+      return;
+    }
+    const resellerCol = collection(db, 'resellerRequests');
+    let unsub: (() => void) | null = null;
+
+    if (isAdmin) {
+      unsub = onSnapshot(
+        resellerCol,
+        (snap) => {
+          const list: ResellerRequest[] = [];
+          snap.forEach((d) => {
+            const data = d.data();
+            list.push({
+              id: d.id,
+              uid: data.uid || '',
+              name: data.name || '',
+              shopName: data.shopName || '',
+              phone: data.phone || '',
+              volume: data.volume || '',
+              amount: typeof data.amount === 'number' ? data.amount : 15,
+              status: data.status || 'Pending',
+              createdAt: data.createdAt || '',
+              trxId: data.trxId
+            });
+          });
+          setResellerRequests(list);
+          try {
+            localStorage.setItem('netzenbd_reseller_requests', JSON.stringify(list));
+          } catch {
+            // ignore
+          }
+        },
+        () => {
+          const ownQ = query(resellerCol, where('uid', '==', user.uid));
+          unsub = onSnapshot(ownQ, (snap) => {
+            const list: ResellerRequest[] = [];
+            snap.forEach((d) => {
+              const data = d.data();
+              list.push({
+                id: d.id,
+                uid: data.uid || '',
+                name: data.name || '',
+                shopName: data.shopName || '',
+                phone: data.phone || '',
+                volume: data.volume || '',
+                amount: typeof data.amount === 'number' ? data.amount : 15,
+                status: data.status || 'Pending',
+                createdAt: data.createdAt || '',
+                trxId: data.trxId
+              });
+            });
+            setResellerRequests(list);
+          });
+        }
+      );
+    } else {
+      const ownQ = query(resellerCol, where('uid', '==', user.uid));
+      unsub = onSnapshot(
+        ownQ,
+        (snap) => {
+          const list: ResellerRequest[] = [];
+          snap.forEach((d) => {
+            const data = d.data();
+            list.push({
+              id: d.id,
+              uid: data.uid || '',
+              name: data.name || '',
+              shopName: data.shopName || '',
+              phone: data.phone || '',
+              volume: data.volume || '',
+              amount: typeof data.amount === 'number' ? data.amount : 15,
+              status: data.status || 'Pending',
+              createdAt: data.createdAt || '',
+              trxId: data.trxId
+            });
+          });
+          setResellerRequests((prev) => {
+            const merged = [...list];
+            prev.forEach((p) => {
+              if (!merged.some((m) => m.id === p.id)) merged.push(p);
+            });
+            return merged;
+          });
+        },
+        () => {}
+      );
+    }
+
+    return () => {
+      if (unsub) unsub();
+    };
+  }, [user, isAdmin]);
+
+  // Reseller wholesale discount settings real-time sync
+  useEffect(() => {
+    const unsub = onSnapshot(
+      doc(db, 'settings', 'reseller'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (typeof data.discountPercent === 'number' && data.discountPercent >= 0) {
+            setResellerDiscountPercent(data.discountPercent);
+            try {
+              localStorage.setItem('netzenbd_reseller_discount', String(data.discountPercent));
+            } catch {
+              // ignore
+            }
+          }
+        }
+      },
+      () => {
+        // Fallback to localStorage or default
+      }
+    );
+    return () => unsub();
   }, []);
 
   useEffect(() => {
@@ -532,6 +679,18 @@ export default function App() {
     };
 
     if (paymentStatus === 'cancelled' || paymentStatus === 'cancel' || paymentStatus === 'failed') {
+      const pendingReseller = loadPendingResellerApp();
+      if (pendingReseller) {
+        clearPendingResellerApp();
+        setPaymentNotice({
+          type: 'info',
+          text: 'রিসেলার আবেদনের ফি (৳১৫) পেমেন্ট বাতিল করা হয়েছে।'
+        });
+        setCurrentTab('reseller');
+        cleanUrl();
+        return;
+      }
+
       const draft = loadPendingCheckout();
       if (draft && draft.items.length > 0) {
         setCartItems(draft.items);
@@ -562,6 +721,46 @@ export default function App() {
           setPaymentNotice({
             type: 'error',
             text: `পেমেন্ট এখনো সম্পন্ন হিসেবে ভেরিফাই হয়নি (Transaction ID: ${txId})। পেমেন্ট কেটে থাকলে WhatsApp-এ (01307789447) যোগাযোগ করুন।`
+          });
+          cleanUrl();
+          return;
+        }
+
+        const pendingReseller = loadPendingResellerApp();
+        if (pendingReseller) {
+          const req: ResellerRequest = {
+            id: pendingReseller.id,
+            uid: user?.uid || pendingReseller.uid,
+            name: pendingReseller.name,
+            shopName: pendingReseller.shopName,
+            phone: pendingReseller.phone,
+            volume: pendingReseller.volume,
+            amount: 15,
+            status: 'Pending',
+            createdAt: pendingReseller.createdAt || new Date().toISOString(),
+            trxId: (result.transaction_id || txId).slice(0, 64)
+          };
+
+          try {
+            await setDoc(doc(db, 'resellerRequests', req.id), stripUndefined(req));
+          } catch (err) {
+            console.error('Error saving reseller request:', err);
+          }
+
+          setResellerRequests((prev) => [req, ...prev.filter((r) => r.id !== req.id)]);
+          try {
+            const cur = JSON.parse(localStorage.getItem('netzenbd_reseller_requests') || '[]');
+            localStorage.setItem(
+              'netzenbd_reseller_requests',
+              JSON.stringify([req, ...cur.filter((r: any) => r.id !== req.id)])
+            );
+          } catch {}
+
+          clearPendingResellerApp();
+          setCurrentTab('reseller');
+          setPaymentNotice({
+            type: 'success',
+            text: `৳১৫ আবেদন ফি সফলভাবে ভেরিফাই হয়েছে! (TrxID: ${result.transaction_id || txId})। আপনার রিসেলার আবেদনটি পর্যালোচনার জন্য জমা দেওয়া হয়েছে।`
           });
           cleanUrl();
           return;
@@ -859,6 +1058,121 @@ export default function App() {
     }
   };
 
+  const handleSubmitResellerApplication = async (payload: {
+    shopName: string;
+    phone: string;
+    volume: string;
+  }) => {
+    if (!user) {
+      await handleGoogleLogin();
+      throw new Error('রিসেলার হিসেবে আবেদন করতে প্রথমে Google দিয়ে সাইন-ইন করুন।');
+    }
+
+    const appId = `reseller-${Date.now()}`;
+    const draft: PendingResellerApp = {
+      id: appId,
+      uid: user.uid,
+      name: userProfile?.displayName || user.displayName || 'Reseller Applicant',
+      shopName: payload.shopName,
+      phone: payload.phone,
+      volume: payload.volume,
+      amount: 15,
+      createdAt: new Date().toISOString()
+    };
+
+    savePendingResellerApp(draft);
+
+    const checkout = await createRupantorPayCheckout({
+      fullname: draft.name,
+      email: user.email || 'reseller@netzenbd.shop',
+      amount: 15,
+      orderId: appId,
+      customerPhone: payload.phone,
+      userId: user.uid
+    });
+
+    if (checkout.payment_url) {
+      window.location.href = checkout.payment_url;
+    } else {
+      throw new Error('পেমেন্ট গেটওয়েতে যেতে সমস্যা হচ্ছে। অনুগ্রহ করে আবার চেষ্টা করুন।');
+    }
+  };
+
+  const handleUpdateResellerDiscount = async (percent: number) => {
+    const clamped = Math.min(90, Math.max(0, Math.round(percent)));
+    setResellerDiscountPercent(clamped);
+    try {
+      localStorage.setItem('netzenbd_reseller_discount', String(clamped));
+    } catch {
+      // ignore
+    }
+
+    try {
+      await setDoc(doc(db, 'settings', 'reseller'), {
+        discountPercent: clamped,
+        updatedAt: new Date().toISOString(),
+        updatedBy: user?.email || 'admin'
+      });
+    } catch (err) {
+      console.warn('Could not save reseller discount to Firestore settings/reseller:', err);
+    }
+  };
+
+  const handleUpdateResellerStatus = async (
+    requestId: string,
+    status: 'Approved' | 'Rejected',
+    targetUid: string,
+    shopName: string
+  ) => {
+    try {
+      await setDoc(
+        doc(db, 'resellerRequests', requestId),
+        { status, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('Could not update resellerRequests in Firestore:', err);
+    }
+
+    if (status === 'Approved' && targetUid) {
+      try {
+        await setDoc(
+          doc(db, 'users', targetUid),
+          { isReseller: true, shopName: shopName || 'Wholesale Partner' },
+          { merge: true }
+        );
+      } catch (err) {
+        console.warn('Could not update target user isReseller in Firestore:', err);
+      }
+      if (user && user.uid === targetUid) {
+        setUserProfile((prev) => (prev ? { ...prev, isReseller: true, shopName } : prev));
+      }
+    } else if (status === 'Rejected' && targetUid) {
+      try {
+        await setDoc(
+          doc(db, 'users', targetUid),
+          { isReseller: false },
+          { merge: true }
+        );
+      } catch (err) {
+        console.warn('Could not reset target user isReseller in Firestore:', err);
+      }
+      if (user && user.uid === targetUid) {
+        setUserProfile((prev) => (prev ? { ...prev, isReseller: false } : prev));
+      }
+    }
+
+    setResellerRequests((prev) => {
+      const updated = prev.map((r) => (r.id === requestId ? { ...r, status } : r));
+      try {
+        localStorage.setItem('netzenbd_reseller_requests', JSON.stringify(updated));
+      } catch {
+        // ignore
+      }
+      return updated;
+    });
+  };
+
   const filteredProducts = productsList.filter((prod) => {
     const matchesCategory =
       selectedCategory === 'All Products' || prod.category === selectedCategory;
@@ -1009,6 +1323,7 @@ export default function App() {
         onToggleDarkMode={() => setDarkMode(!darkMode)}
         onOpenWhatsApp={() => setWhatsappOpen(true)}
         isAdmin={isAdmin}
+        userProfile={userProfile}
       />
 
       {/* User Account Status Bar */}
@@ -1027,6 +1342,12 @@ export default function App() {
               >
                 <User className="w-3.5 h-3.5" />
                 <span>{user.displayName || user.email}</span>
+                {userProfile?.isReseller && (
+                  <span className="inline-flex items-center gap-1 bg-gradient-to-r from-amber-500 to-orange-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full shadow-xs">
+                    <Award className="w-3 h-3 text-amber-200" />
+                    VIP Reseller
+                  </span>
+                )}
               </button>
               <span className="text-slate-500">·</span>
               <button
@@ -1262,7 +1583,20 @@ export default function App() {
         )}
 
         {currentTab === 'reseller' && (
-          <ResellerPortal onOpenWhatsApp={() => setWhatsappOpen(true)} />
+          <ResellerPortal
+            user={user}
+            userProfile={userProfile}
+            resellerRequests={resellerRequests}
+            products={productsList}
+            resellerDiscountPercent={resellerDiscountPercent}
+            onLogin={handleGoogleLogin}
+            onOpenWhatsApp={() => setWhatsappOpen(true)}
+            onSubmitResellerApplication={handleSubmitResellerApplication}
+            onAddToCart={handleAddToCart}
+            onBuyNow={handleBuyNow}
+            onViewDetails={setSelectedProduct}
+            onWhatsAppOrder={handleWhatsAppOrder}
+          />
         )}
 
         {currentTab === 'blog' && <BlogSection />}
@@ -1295,9 +1629,13 @@ export default function App() {
               orders={orders}
               products={productsList}
               usersList={usersList}
+              resellerRequests={resellerRequests}
+              resellerDiscountPercent={resellerDiscountPercent}
               onUpdateOrderStatus={handleUpdateOrderStatus}
               onDeliverOrder={handleDeliverOrder}
               onUpdateUserBalance={handleUpdateUserBalance}
+              onUpdateResellerDiscount={handleUpdateResellerDiscount}
+              onUpdateResellerStatus={handleUpdateResellerStatus}
               onAddProduct={handleAddProduct}
               onEditProduct={handleEditProduct}
               onDeleteProduct={handleDeleteProduct}

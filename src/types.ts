@@ -85,3 +85,16 @@ export interface MaintenanceConfig {
   updatedAt: string;
   updatedBy: string;
 }
+
+export interface ResellerRequest {
+  id: string;
+  uid: string;
+  name: string;
+  shopName: string;
+  phone: string;
+  volume: string;
+  amount: number;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  createdAt: string;
+  trxId?: string;
+}
