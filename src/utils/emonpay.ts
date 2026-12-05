@@ -1,8 +1,8 @@
 import { CartItem } from '../types';
 
-export const PENDING_RUPANTOR_CHECKOUT_KEY = 'netzenbd_rupantorpay_pending_order';
+export const PENDING_EMONPAY_CHECKOUT_KEY = 'netzenbd_emonpay_pending_order';
 
-export interface PendingRupantorCheckout {
+export interface PendingEmonPayCheckout {
   orderId: string;
   userId: string;
   date: string;
@@ -14,7 +14,7 @@ export interface PendingRupantorCheckout {
   customerEmail: string;
 }
 
-export interface RupantorVerifyResult {
+export interface EmonPayVerifyResult {
   ok: boolean;
   verified: boolean;
   status: string;
@@ -25,19 +25,19 @@ export interface RupantorVerifyResult {
   message?: string;
 }
 
-export function savePendingCheckout(draft: PendingRupantorCheckout): void {
+export function savePendingCheckout(draft: PendingEmonPayCheckout): void {
   try {
-    localStorage.setItem(PENDING_RUPANTOR_CHECKOUT_KEY, JSON.stringify(draft));
+    localStorage.setItem(PENDING_EMONPAY_CHECKOUT_KEY, JSON.stringify(draft));
   } catch {
     // Ignore storage quota errors
   }
 }
 
-export function loadPendingCheckout(): PendingRupantorCheckout | null {
+export function loadPendingCheckout(): PendingEmonPayCheckout | null {
   try {
-    const raw = localStorage.getItem(PENDING_RUPANTOR_CHECKOUT_KEY);
+    const raw = localStorage.getItem(PENDING_EMONPAY_CHECKOUT_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as PendingRupantorCheckout;
+    const parsed = JSON.parse(raw) as PendingEmonPayCheckout;
     if (!parsed || !parsed.orderId || !Array.isArray(parsed.items)) return null;
     return parsed;
   } catch {
@@ -47,7 +47,7 @@ export function loadPendingCheckout(): PendingRupantorCheckout | null {
 
 export function clearPendingCheckout(): void {
   try {
-    localStorage.removeItem(PENDING_RUPANTOR_CHECKOUT_KEY);
+    localStorage.removeItem(PENDING_EMONPAY_CHECKOUT_KEY);
   } catch {
     // Ignore storage removal errors
   }
@@ -92,7 +92,7 @@ export function clearPendingResellerApp(): void {
   }
 }
 
-export async function createRupantorPayCheckout(params: {
+export async function createEmonPayCheckout(params: {
   fullname: string;
   email: string;
   amount: number;
@@ -106,7 +106,7 @@ export async function createRupantorPayCheckout(params: {
   const successUrl = `${cleanBase}?payment_status=success&order_id=${encodeURIComponent(params.orderId)}`;
   const cancelUrl = `${cleanBase}?payment_status=cancelled&order_id=${encodeURIComponent(params.orderId)}`;
 
-  const res = await fetch('/api/rupantorpay-checkout.php', {
+  const res = await fetch('/api/emonpay-checkout', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json'
@@ -133,21 +133,21 @@ export async function createRupantorPayCheckout(params: {
   if (!res.ok || !data?.payment_url) {
     if (data?.code === 'MISSING_API_KEY') {
       throw new Error(
-        'RupantorPay API Key এখনো সেট করা হয়নি। cPanel-এ public_html/api/rupantorpay-config.php ফাইলে আপনার API Key বসান।'
+        'EmonPay API Key এখনো সেট করা হয়নি। সার্ভারে EMONPAY_API_KEY কনফিগার করুন।'
       );
     }
     throw new Error(
-      data?.message || 'RupantorPay গেটওয়ে চালু করা যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
+      data?.message || 'EmonPay গেটওয়ে চালু করা যায়নি। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।'
     );
   }
 
   return { payment_url: data.payment_url };
 }
 
-export async function verifyRupantorPayPayment(
+export async function verifyEmonPayPayment(
   transactionId: string
-): Promise<RupantorVerifyResult> {
-  const res = await fetch('/api/rupantorpay-verify.php', {
+): Promise<EmonPayVerifyResult> {
+  const res = await fetch('/api/emonpay-verify', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json'
@@ -157,7 +157,7 @@ export async function verifyRupantorPayPayment(
     })
   });
 
-  const data = (await res.json().catch(() => null)) as Partial<RupantorVerifyResult> | null;
+  const data = (await res.json().catch(() => null)) as Partial<EmonPayVerifyResult> | null;
   if (!res.ok || !data) {
     return {
       ok: false,
@@ -165,7 +165,7 @@ export async function verifyRupantorPayPayment(
       status: 'ERROR',
       transaction_id: transactionId,
       amount: 0,
-      payment_method: 'RupantorPay',
+      payment_method: 'EmonPay',
       sender_number: '',
       message: data?.message || 'পেমেন্ট ভেরিফাই করা যায়নি।'
     };
@@ -177,7 +177,7 @@ export async function verifyRupantorPayPayment(
     status: String(data.status || ''),
     transaction_id: String(data.transaction_id || transactionId),
     amount: Number(data.amount || 0),
-    payment_method: String(data.payment_method || 'RupantorPay'),
+    payment_method: String(data.payment_method || 'EmonPay'),
     sender_number: String(data.sender_number || ''),
     message: data.message
   };

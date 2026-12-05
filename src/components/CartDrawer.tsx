@@ -19,9 +19,9 @@ import { formatDhakaDateTime } from '../utils/dateTime';
 import { OrderReceiptModal } from './OrderReceiptModal';
 import { downloadReceiptImage } from '../utils/receiptGenerator';
 import {
-  createRupantorPayCheckout,
+  createEmonPayCheckout,
   savePendingCheckout
-} from '../utils/rupantorpay';
+} from '../utils/emonpay';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -83,7 +83,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     onClose();
   };
 
-  const handleRupantorPayCheckout = async (e: React.FormEvent) => {
+  const handleEmonPayCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
@@ -129,7 +129,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         customerEmail: cleanEmail
       });
 
-      const { payment_url } = await createRupantorPayCheckout({
+      const { payment_url } = await createEmonPayCheckout({
         fullname: cleanName,
         email: cleanEmail,
         amount: total,
@@ -142,7 +142,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     } catch (err: any) {
       setFormError(
         err?.message ||
-          'Could not initiate RupantorPay checkout right now. Please try again or contact WhatsApp support (01307789447).'
+          'Could not initiate EmonPay checkout right now. Please try again or contact WhatsApp support (01307789447).'
       );
       setSubmitting(false);
     }
@@ -294,8 +294,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
           {step === 'gateway' && (
             <form
-              onSubmit={handleRupantorPayCheckout}
-              id="rupantorpay-gateway-form"
+              onSubmit={handleEmonPayCheckout}
+              id="emonpay-gateway-form"
               className="space-y-5"
             >
               {!user && (
@@ -533,7 +533,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   ) : (
                     <button
                       type="submit"
-                      form="rupantorpay-gateway-form"
+                      form="emonpay-gateway-form"
                       disabled={submitting}
                       className="w-2/3 bg-gradient-to-r from-[#f26522] to-[#e04f0f] hover:opacity-95 disabled:opacity-60 text-white font-bold py-3.5 rounded-xl text-sm shadow-lg shadow-orange-500/25 transition-all flex items-center justify-center gap-2"
                     >

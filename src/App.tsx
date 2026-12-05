@@ -68,13 +68,13 @@ import {
 import {
   clearPendingCheckout,
   loadPendingCheckout,
-  verifyRupantorPayPayment,
-  createRupantorPayCheckout,
+  verifyEmonPayPayment,
+  createEmonPayCheckout,
   savePendingResellerApp,
   loadPendingResellerApp,
   clearPendingResellerApp,
   PendingResellerApp
-} from './utils/rupantorpay';
+} from './utils/emonpay';
 import { downloadReceiptImage } from './utils/receiptGenerator';
 
 function sortOrdersNewest(list: Order[]): Order[] {
@@ -85,13 +85,16 @@ function normalizeOrder(docId: string, raw: Record<string, any>): Order {
   const paymentMethod =
     typeof raw.paymentMethod === 'string' && raw.paymentMethod ? raw.paymentMethod : 'bKash Personal';
   const paymentNumber = typeof raw.paymentNumber === 'string' ? raw.paymentNumber : undefined;
-  const isRupantorVerified =
-    paymentNumber === 'RupantorPay Verified' || paymentMethod.startsWith('RupantorPay');
+  const isGatewayVerified =
+    paymentNumber === 'EmonPay Verified' ||
+    paymentNumber === 'RupantorPay Verified' ||
+    paymentMethod.startsWith('EmonPay') ||
+    paymentMethod.startsWith('RupantorPay');
 
   let status: Order['status'] = 'Pending';
   if (raw.status === 'Completed' || raw.status === 'Rejected') {
     status = raw.status;
-  } else if (raw.status === 'Processing' || isRupantorVerified) {
+  } else if (raw.status === 'Processing' || isGatewayVerified) {
     status = 'Processing';
   }
 
@@ -729,7 +732,7 @@ export default function App() {
 
     (async () => {
       try {
-        const result = await verifyRupantorPayPayment(txId);
+        const result = await verifyEmonPayPayment(txId);
         if (cancelled) return;
 
         if (!result.verified) {
@@ -808,8 +811,8 @@ export default function App() {
           createdAt: draft.createdAt,
           items: draft.items,
           totalAmount: draft.totalAmount,
-          paymentMethod: `RupantorPay (${result.payment_method || 'Auto Gateway'})`,
-          paymentNumber: 'RupantorPay Verified',
+          paymentMethod: `EmonPay (${result.payment_method || 'Auto Gateway'})`,
+          paymentNumber: 'EmonPay Verified',
           senderPhone: result.sender_number || draft.customerPhone,
           trxId: (result.transaction_id || txId).slice(0, 64),
           status: 'Processing',
@@ -1097,7 +1100,7 @@ export default function App() {
 
     savePendingResellerApp(draft);
 
-    const checkout = await createRupantorPayCheckout({
+    const checkout = await createEmonPayCheckout({
       fullname: draft.name,
       email: user.email || 'reseller@netzenbd.shop',
       amount: 15,

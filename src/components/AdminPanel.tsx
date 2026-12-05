@@ -642,7 +642,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             Order Verification &amp; Fulfillment
           </h1>
           <p className="text-xs text-slate-300">
-            Deliver License Keys or Account Credentials for RupantorPay-verified Processing orders and manage your catalog.
+            Deliver License Keys or Account Credentials for EmonPay-verified Processing orders and manage your catalog.
           </p>
         </div>
 
@@ -1060,7 +1060,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 {orders.length}
               </div>
               <div className="text-xs text-blue-600 dark:text-blue-400 font-medium">
-                RupantorPay Auto &amp; Legacy Orders
+                EmonPay Auto &amp; Legacy Orders
               </div>
             </div>
 
@@ -1094,7 +1094,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 Customer Orders &amp; Delivery
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                RupantorPay-verified orders arrive as <strong className="text-blue-600 dark:text-blue-400">Processing</strong>. Send a License Key (or click Generate Key) or Email &amp; Password credentials to complete delivery.
+                EmonPay-verified orders arrive as <strong className="text-blue-600 dark:text-blue-400">Processing</strong>. Send a License Key (or click Generate Key) or Email &amp; Password credentials to complete delivery.
               </p>
             </div>
 
@@ -1196,7 +1196,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     </div>
 
                     {/* Payment Verification Strip */}
-                    {order.paymentNumber === 'RupantorPay Verified' ||
+                    {order.paymentNumber === 'EmonPay Verified' ||
+                    order.paymentNumber === 'RupantorPay Verified' ||
+                    (order.paymentMethod || '').startsWith('EmonPay') ||
                     (order.paymentMethod || '').startsWith('RupantorPay') ? (
                       <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                         <div className="space-y-1">

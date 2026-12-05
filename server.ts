@@ -3,21 +3,21 @@ import express, { Request, Response } from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 
-const RUPANTORPAY_BASE_URL = 'https://payment.rupantorpay.com/api/payment';
+const EMONPAY_BASE_URL = process.env.EMONPAY_BASE_URL || 'https://emonpay.xyz/api/payment';
 
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
-  const getApiKey = () => (process.env.RUPANTORPAY_API_KEY || '').trim();
+  const getApiKey = () => (process.env.EMONPAY_API_KEY || process.env.RUPANTORPAY_API_KEY || '').trim();
 
   const handleCheckout = async (req: Request, res: Response) => {
     const apiKey = getApiKey();
-    if (!apiKey || apiKey === 'YOUR_RUPANTORPAY_API_KEY') {
+    if (!apiKey || apiKey === 'YOUR_EMONPAY_API_KEY' || apiKey === 'YOUR_RUPANTORPAY_API_KEY') {
       res.status(503).json({
         ok: false,
         code: 'MISSING_API_KEY',
-        message: 'RupantorPay API Key is not configured yet on the server.'
+        message: 'EmonPay API Key is not configured yet on the server.'
       });
       return;
     }
@@ -43,10 +43,11 @@ async function startServer() {
     const clientHost = String(req.headers.host || 'localhost');
 
     try {
-      const upstream = await fetch(`${RUPANTORPAY_BASE_URL}/checkout`, {
+      const upstream = await fetch(`${EMONPAY_BASE_URL}/checkout`, {
         method: 'POST',
         headers: {
           'X-API-KEY': apiKey,
+          'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
           Accept: 'application/json',
           'X-CLIENT': clientHost
@@ -63,31 +64,32 @@ async function startServer() {
       });
 
       const data = (await upstream.json()) as Record<string, any>;
-      if (data?.payment_url) {
-        res.json({ ok: true, payment_url: data.payment_url });
+      const paymentUrl = data?.payment_url || data?.url || data?.redirect_url || data?.gateway_url;
+      if (paymentUrl) {
+        res.json({ ok: true, payment_url: paymentUrl });
         return;
       }
 
       res.status(upstream.status >= 400 ? upstream.status : 400).json({
         ok: false,
-        message: data?.message || 'Unable to create RupantorPay payment session.'
+        message: data?.message || 'Unable to create EmonPay payment session.'
       });
     } catch (err: any) {
       res.status(502).json({
         ok: false,
-        message: err?.message || 'Could not connect to RupantorPay gateway.'
+        message: err?.message || 'Could not connect to EmonPay gateway.'
       });
     }
   };
 
   const handleVerify = async (req: Request, res: Response) => {
     const apiKey = getApiKey();
-    if (!apiKey || apiKey === 'YOUR_RUPANTORPAY_API_KEY') {
+    if (!apiKey || apiKey === 'YOUR_EMONPAY_API_KEY' || apiKey === 'YOUR_RUPANTORPAY_API_KEY') {
       res.status(503).json({
         ok: false,
         verified: false,
         code: 'MISSING_API_KEY',
-        message: 'RupantorPay API Key is not configured yet on the server.'
+        message: 'EmonPay API Key is not configured yet on the server.'
       });
       return;
     }
@@ -103,10 +105,11 @@ async function startServer() {
     }
 
     try {
-      const upstream = await fetch(`${RUPANTORPAY_BASE_URL}/verify-payment`, {
+      const upstream = await fetch(`${EMONPAY_BASE_URL}/verify-payment`, {
         method: 'POST',
         headers: {
           'X-API-KEY': apiKey,
+          'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
           Accept: 'application/json'
         },
@@ -114,9 +117,9 @@ async function startServer() {
       });
 
       const data = (await upstream.json()) as Record<string, any>;
-      const rawStatus = data?.status ?? '';
+      const rawStatus = data?.status ?? data?.success ?? '';
       const statusUpper = typeof rawStatus === 'string' ? rawStatus.trim().toUpperCase() : '';
-      const isVerified = statusUpper === 'COMPLETED' || rawStatus === true || rawStatus === 1;
+      const isVerified = statusUpper === 'COMPLETED' || statusUpper === 'SUCCESS' || rawStatus === true || rawStatus === 1;
 
       res.json({
         ok: true,
@@ -124,7 +127,7 @@ async function startServer() {
         status: typeof rawStatus === 'string' ? rawStatus : isVerified ? 'COMPLETED' : 'FAILED',
         transaction_id: data?.transaction_id || transactionId,
         amount: data?.amount ? Number(data.amount) : 0,
-        payment_method: data?.payment_method || data?.paymentMethod || 'RupantorPay',
+        payment_method: data?.payment_method || data?.paymentMethod || 'EmonPay',
         sender_number: data?.sender_number || data?.senderNumber || '',
         metadata: data?.metadata || data?.meta_data || null,
         message: data?.message || ''
@@ -133,11 +136,14 @@ async function startServer() {
       res.status(502).json({
         ok: false,
         verified: false,
-        message: err?.message || 'Could not verify payment with RupantorPay.'
+        message: err?.message || 'Could not verify payment with EmonPay.'
       });
     }
   };
 
+  // EmonPay endpoints and RupantorPay fallback aliases
+  app.post('/api/emonpay-checkout', handleCheckout);
+  app.post('/api/emonpay-verify', handleVerify);
   app.post('/api/rupantorpay-checkout.php', handleCheckout);
   app.post('/api/rupantorpay-checkout', handleCheckout);
   app.post('/api/rupantorpay-verify.php', handleVerify);
