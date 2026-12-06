@@ -109,7 +109,7 @@ export async function createPaymantCheckout(params: {
   const successUrl = `${cleanBase}?payment_status=success&order_id=${encodeURIComponent(params.orderId)}`;
   const cancelUrl = `${cleanBase}?payment_status=cancelled&order_id=${encodeURIComponent(params.orderId)}`;
 
-  const res = await fetch('/api/paymant-checkout', {
+  const res = await fetch('/api/paymant-checkout.php', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json'
@@ -121,7 +121,7 @@ export async function createPaymantCheckout(params: {
       orderId: params.orderId,
       success_url: successUrl,
       cancel_url: cancelUrl,
-      webhook_url: `${origin}/api/paymant-webhook`,
+      webhook_url: `${origin}/api/paymant-webhook.php`,
       meta_data: {
         order_id: params.orderId,
         user_id: params.userId,
@@ -146,7 +146,7 @@ export async function createPaymantCheckout(params: {
 export async function verifyPaymantPayment(
   transactionId: string
 ): Promise<PaymantVerifyResult> {
-  const res = await fetch('/api/paymant-verify', {
+  const res = await fetch('/api/paymant-verify.php', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json'

@@ -26,6 +26,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const htaccessSrc = path.resolve(import.meta.dirname, 'public/.htaccess');
+          const htaccessDest = path.resolve(distDir, '.htaccess');
+          if (fs.existsSync(htaccessSrc)) {
+            fs.copyFileSync(htaccessSrc, htaccessDest);
+          }
         },
       },
     ],

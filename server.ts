@@ -167,8 +167,11 @@ async function startServer() {
   };
 
   app.post('/api/paymant-checkout', handleCheckout);
+  app.post('/api/paymant-checkout.php', handleCheckout);
   app.post('/api/paymant-verify', handleVerify);
+  app.post('/api/paymant-verify.php', handleVerify);
   app.post('/api/paymant-webhook', handleWebhook);
+  app.post('/api/paymant-webhook.php', handleWebhook);
   app.post('/api/webhook', handleWebhook);
 
   // Backward compatibility aliases

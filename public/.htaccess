@@ -30,6 +30,11 @@
 
 <IfModule mod_rewrite.c>
   RewriteEngine On
+  RewriteRule ^api/paymant-checkout/?$ api/paymant-checkout.php [L,NC]
+  RewriteRule ^api/paymant-verify/?$ api/paymant-verify.php [L,NC]
+  RewriteRule ^api/paymant-webhook/?$ api/paymant-webhook.php [L,NC]
+  RewriteRule ^api/emonpay-checkout/?$ api/paymant-checkout.php [L,NC]
+  RewriteRule ^api/emonpay-verify/?$ api/paymant-verify.php [L,NC]
   RewriteRule ^api/ - [L]
   RewriteCond %{REQUEST_FILENAME} !-f
   RewriteCond %{REQUEST_FILENAME} !-d
