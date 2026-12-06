@@ -42,12 +42,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <>
-      {/* Top Announcement Bar */}
-      <div className="bg-blue-600 text-white text-xs py-1.5 px-4 text-center font-medium flex items-center justify-center gap-2">
-        <ShieldCheck className="w-4 h-4 shrink-0" />
-        <span>Instant Auto Checkout &amp; Secure Digital Software Delivery</span>
-      </div>
-
       {/* Main Header / Top Bar Contract */}
       <header className="sticky top-0 z-40 bg-white/90 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
