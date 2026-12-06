@@ -15,7 +15,7 @@ async function startServer() {
     process.env.PAYMANT_API_KEY ||
     process.env.EMONPAY_API_KEY ||
     'pk_1d9329966b49d037d9550dea2420b1e292595securt 044264169cd'
-  ).trim();
+  ).replace(/\s+/g, '').trim();
 
   const handleCheckout = async (req: Request, res: Response) => {
     const apiKey = getApiKey();

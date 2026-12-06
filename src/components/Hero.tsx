@@ -18,7 +18,7 @@ export const Hero: React.FC<HeroProps> = ({ onExploreClick }) => {
         <div className="lg:col-span-7 space-y-6 text-center lg:text-left">
           <div className="inline-flex items-center gap-2 bg-blue-500/20 border border-blue-400/30 px-3.5 py-1.5 rounded-full text-xs font-semibold text-blue-300 backdrop-blur-md">
             <ShieldCheck className="w-4 h-4 text-blue-400" />
-            <span>Govt Verified Authentic Digital Software Store in Bangladesh</span>
+            <span>Authentic Digital Software Store in Bangladesh</span>
           </div>
 
           <h1 className="text-4xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight leading-[1.1] text-white">

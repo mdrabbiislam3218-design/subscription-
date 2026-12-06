@@ -76,7 +76,7 @@ export const MaintenanceScreen: React.FC<MaintenanceScreenProps> = ({
               Net Zen <span className="text-[#f26522]">Bd</span>
             </div>
             <div className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-              Govt Verified Store
+              Digital Software Store
             </div>
           </div>
         </div>

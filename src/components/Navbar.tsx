@@ -45,7 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       {/* Top Announcement Bar */}
       <div className="bg-blue-600 text-white text-xs py-1.5 px-4 text-center font-medium flex items-center justify-center gap-2">
         <ShieldCheck className="w-4 h-4 shrink-0" />
-        <span>Govt Verified Authentic Digital Store · Instant Auto Checkout &amp; 24/7 WhatsApp Support (01307789447)</span>
+        <span>Instant Auto Checkout &amp; Secure Digital Software Delivery</span>
       </div>
 
       {/* Main Header / Top Bar Contract */}

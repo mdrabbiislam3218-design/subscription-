@@ -52,7 +52,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterStore, onOpenWh
         
         <div className="inline-flex items-center gap-2 bg-blue-500/10 border border-blue-500/30 px-4 py-1.5 rounded-full text-xs font-semibold text-blue-300">
           <ShieldCheck className="w-4 h-4 text-blue-400" />
-          <span>Govt Verified Authentic Digital Software & Subscriptions in Bangladesh</span>
+          <span>Authentic Digital Software & Subscriptions in Bangladesh</span>
         </div>
 
         <h1 className="text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight leading-[1.1]">

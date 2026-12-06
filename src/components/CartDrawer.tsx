@@ -138,7 +138,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         userId: user.uid
       });
 
-      window.location.assign(payment_url);
+      const newWin = window.open(payment_url, '_blank');
+      if (!newWin) {
+        window.location.href = payment_url;
+      }
     } catch (err: any) {
       setFormError(
         err?.message ||

@@ -1883,7 +1883,7 @@ export default function App() {
         </div>
 
         <div className="max-w-7xl mx-auto pt-8 border-t border-slate-800 text-center text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div>© 2026 Net Zen Bd. All rights reserved. Govt Verified Authentic Digital Store.</div>
+          <div>© 2026 Net Zen Bd. All rights reserved. Authentic Digital Store.</div>
           <div className="flex items-center gap-4">
             <button
               onClick={() => setWhatsappOpen(true)}
