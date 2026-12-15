@@ -6,6 +6,10 @@ import {
   googleProvider,
   signInWithPopup,
   signOut,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  updateProfile,
   db,
   doc,
   getDoc,
@@ -38,6 +42,7 @@ import { StorefrontBanner } from './components/StorefrontBanner';
 import { MaintenanceScreen } from './components/MaintenanceScreen';
 import { OrderReceiptModal } from './components/OrderReceiptModal';
 import { BrandLogo } from './components/BrandLogo';
+import { LampLoginPage } from './components/LampLoginPage';
 import {
   ShieldCheck,
   Star,
@@ -216,10 +221,13 @@ export default function App() {
               shopName: data.shopName || ''
             });
           } else {
+            const fallbackName =
+              firebaseUser.displayName ||
+              (firebaseUser.email ? firebaseUser.email.split('@')[0] : 'Net Zen Bd Customer');
             const initialProfile = {
               uid: firebaseUser.uid,
               email: (firebaseUser.email || '').slice(0, 256),
-              displayName: (firebaseUser.displayName || 'Net Zen Bd Customer').slice(0, 128),
+              displayName: fallbackName.slice(0, 128),
               phoneNumber: '',
               balance: 0,
               createdAt: new Date().toISOString()
@@ -885,11 +893,111 @@ export default function App() {
     }
   };
 
+  const handleEmailSignIn = async (email: string, password: string): Promise<boolean> => {
+    setAuthError(null);
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setAuthError('অনুগ্রহ করে আপনার সঠিক Gmail / Email ঠিকানা লিখুন।');
+      return false;
+    }
+    if (!password || password.length < 6) {
+      setAuthError('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+      return false;
+    }
+    try {
+      await signInWithEmailAndPassword(auth, cleanEmail, password);
+      return true;
+    } catch (error: any) {
+      const code = error?.code || '';
+      if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
+        setAuthError('ইমেইল বা পাসওয়ার্ড সঠিক নয়। নতুন অ্যাকাউন্ট খুলতে Sign Up ট্যাবে যান।');
+      } else if (code === 'auth/invalid-email') {
+        setAuthError('ইমেইল ঠিকানাটি সঠিক নয়। অনুগ্রহ করে সঠিক Gmail দিন।');
+      } else if (code === 'auth/too-many-requests') {
+        setAuthError('অনেকবার ভুল চেষ্টা করা হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন।');
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'Firebase Console-এ Email/Password লগইন এখনো চালু করা হয়নি। Authentication > Sign-in method থেকে Email/Password Enable করুন।'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('ইন্টারনেট সংযোগে সমস্যা হচ্ছে। নেটওয়ার্ক চেক করে আবার চেষ্টা করুন।');
+      } else {
+        setAuthError('সাইন ইন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন বা Google ব্যবহার করুন।');
+      }
+      return false;
+    }
+  };
+
+  const handleEmailSignUp = async (email: string, password: string): Promise<boolean> => {
+    setAuthError(null);
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setAuthError('অনুগ্রহ করে আপনার সঠিক Gmail / Email ঠিকানা লিখুন।');
+      return false;
+    }
+    if (!password || password.length < 6) {
+      setAuthError('নতুন অ্যাকাউন্টের পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে।');
+      return false;
+    }
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+      const defaultName = cleanEmail.split('@')[0] || 'Net Zen Bd Customer';
+      await updateProfile(cred.user, { displayName: defaultName.slice(0, 128) }).catch(() => {});
+      return true;
+    } catch (error: any) {
+      const code = error?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        setAuthError('এই জিমেইল দিয়ে আগেই অ্যাকাউন্ট খোলা আছে। Sign In ট্যাব থেকে লগইন করুন।');
+      } else if (code === 'auth/weak-password') {
+        setAuthError('পাসওয়ার্ডটি খুবই দুর্বল। কমপক্ষে ৬ অক্ষরের শক্তিশালী পাসওয়ার্ড দিন।');
+      } else if (code === 'auth/invalid-email') {
+        setAuthError('ইমেইল ঠিকানাটি সঠিক নয়। অনুগ্রহ করে সঠিক Gmail দিন।');
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'Firebase Console-এ Email/Password সাইনআপ এখনো চালু করা হয়নি। Authentication > Sign-in method থেকে Email/Password Enable করুন।'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError('ইন্টারনেট সংযোগে সমস্যা হচ্ছে। নেটওয়ার্ক চেক করে আবার চেষ্টা করুন।');
+      } else {
+        setAuthError('অ্যাকাউন্ট তৈরি করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন বা Google ব্যবহার করুন।');
+      }
+      return false;
+    }
+  };
+
+  const handlePasswordReset = async (email: string): Promise<boolean> => {
+    setAuthError(null);
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setAuthError('পাসওয়ার্ড রিসেট করতে প্রথমে উপরের ঘরে আপনার Gmail ঠিকানা লিখুন।');
+      return false;
+    }
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+      return true;
+    } catch (error: any) {
+      const code = error?.code || '';
+      if (code === 'auth/user-not-found') {
+        setAuthError('এই ইমেইলে কোনো অ্যাকাউন্ট পাওয়া যায়নি।');
+      } else if (code === 'auth/invalid-email') {
+        setAuthError('সঠিক Gmail ঠিকানা লিখুন।');
+      } else {
+        setAuthError('পাসওয়ার্ড রিসেট ইমেইল পাঠানো যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।');
+      }
+      return false;
+    }
+  };
+
   const handleLogout = async () => {
     try {
       await signOut(auth);
       setUser(null);
       setUserProfile(null);
+      setCurrentTab('shop');
     } catch (error) {
       console.error('Sign Out Error:', error);
     }
@@ -1343,7 +1451,7 @@ export default function App() {
     nowMs
   );
 
-  if (!maintenanceChecked && !isAdmin) {
+  if ((!maintenanceChecked && !isAdmin) || !authReady) {
     return (
       <div className="min-h-screen bg-[#0b0e14] text-white flex flex-col items-center justify-center gap-4 px-4">
         <BrandLogo size="lg" />
@@ -1378,6 +1486,19 @@ export default function App() {
         />
         <WhatsAppModal isOpen={whatsappOpen} onClose={() => setWhatsappOpen(false)} />
       </>
+    );
+  }
+
+  if (!user) {
+    return (
+      <LampLoginPage
+        onGoogleLogin={handleGoogleLogin}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
+        authError={authError}
+        onClearAuthError={() => setAuthError(null)}
+      />
     );
   }
 
