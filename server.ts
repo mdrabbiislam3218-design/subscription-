@@ -1,9 +1,14 @@
 import 'dotenv/config';
 import express, { Request, Response } from 'express';
+import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import AdmZip from 'adm-zip';
 import { createServer as createViteServer } from 'vite';
 
 const PAYMANT_BASE_URL = process.env.PAYMANT_BASE_URL || 'https://paymant.netzenubscription.shop/api';
+const ADMIN_EMAILS = ['pannalsallr@gmail.com', 'mdrabbiislam32180@gmail.com'];
 
 async function startServer() {
   const app = express();
@@ -181,6 +186,409 @@ async function startServer() {
   app.post('/api/rupantorpay-checkout', handleCheckout);
   app.post('/api/rupantorpay-verify.php', handleVerify);
   app.post('/api/rupantorpay-verify', handleVerify);
+
+  const verifyAdminToken = async (authHeader?: string): Promise<boolean> => {
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken) return false;
+
+    let firebaseApiKey = process.env.FIREBASE_API_KEY || '';
+    if (!firebaseApiKey) {
+      try {
+        const cfgRaw = fs.readFileSync(
+          path.resolve(process.cwd(), 'firebase-applet-config.json'),
+          'utf8'
+        );
+        const cfg = JSON.parse(cfgRaw) as { apiKey?: string };
+        firebaseApiKey = cfg.apiKey || '';
+      } catch {
+        return false;
+      }
+    }
+    if (!firebaseApiKey) return false;
+
+    try {
+      const resp = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken })
+        }
+      );
+      if (!resp.ok) return false;
+      const data = (await resp.json()) as {
+        users?: Array<{ email?: string; emailVerified?: boolean }>;
+      };
+      const account = data.users?.[0];
+      if (!account?.email || !account.emailVerified) return false;
+      return ADMIN_EMAILS.includes(account.email.trim().toLowerCase());
+    } catch {
+      return false;
+    }
+  };
+
+  const isDownloadAuthorized = async (req: Request): Promise<boolean> => {
+    if (process.env.NODE_ENV !== 'production') {
+      return true;
+    }
+    return verifyAdminToken(req.headers.authorization);
+  };
+
+  const excludedSourceNames = new Set([
+    'node_modules',
+    'dist',
+    '.aistudio',
+    '.git',
+    '.env',
+    '.env.local',
+    '.env.production',
+    '.env.development',
+    'package-lock.json'
+  ]);
+
+  const computeSourceDirectoryBytes = (dirPath: string): number => {
+    let total = 0;
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      if (excludedSourceNames.has(entry.name)) continue;
+      if (entry.name.startsWith('.env.') && entry.name !== '.env.example') continue;
+      if (entry.name === 'netzenbd-full-source.zip' || entry.name === 'netzenbd-cpanel-upload.zip') continue;
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        total += computeSourceDirectoryBytes(fullPath);
+      } else if (entry.isFile()) {
+        total += fs.statSync(fullPath).size;
+      }
+    }
+    return total;
+  };
+
+  const ensureProductionArchives = async (rootDir: string) => {
+    const prodZipPath = path.join(rootDir, 'netzenbd-production.zip');
+    const prodTarPath = path.join(rootDir, 'netzenbd-production.tar.gz');
+    if (!fs.existsSync(prodZipPath) || !fs.existsSync(prodTarPath)) {
+      const { build } = await import('vite');
+      await build();
+    }
+    return { prodZipPath, prodTarPath };
+  };
+
+  const DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024;
+  interface PreparedDownload {
+    filePath: string;
+    totalBytes: number;
+    filename: string;
+    mimeType: string;
+    isTemp: boolean;
+    expiresAt: number;
+  }
+  const preparedDownloads = new Map<string, PreparedDownload>();
+
+  const cleanupExpiredDownloads = () => {
+    const now = Date.now();
+    for (const [id, item] of preparedDownloads.entries()) {
+      if (item.expiresAt <= now) {
+        preparedDownloads.delete(id);
+        if (item.isTemp && fs.existsSync(item.filePath)) {
+          fs.unlink(item.filePath, () => {});
+        }
+      }
+    }
+  };
+
+  const buildFullSourceZipFile = async (rootDir: string, outZipPath: string) => {
+    await ensureProductionArchives(rootDir);
+    const zip = new AdmZip();
+    const addDirectoryRecursive = (dirPath: string, zipRelBase: string) => {
+      const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      for (const entry of entries) {
+        if (excludedSourceNames.has(entry.name)) continue;
+        if (entry.name.startsWith('.env.') && entry.name !== '.env.example') continue;
+        if (entry.name === 'netzenbd-full-source.zip' || entry.name === 'netzenbd-cpanel-upload.zip') continue;
+
+        const fullPath = path.join(dirPath, entry.name);
+        const zipPath = zipRelBase ? `${zipRelBase}/${entry.name}` : entry.name;
+
+        if (entry.isDirectory()) {
+          addDirectoryRecursive(fullPath, zipPath);
+        } else if (entry.isFile()) {
+          zip.addLocalFile(fullPath, zipRelBase || '');
+        }
+      }
+    };
+    addDirectoryRecursive(rootDir, '');
+    zip.writeZip(outZipPath);
+  };
+
+  app.get('/api/package-info', async (req: Request, res: Response) => {
+    if (!(await isDownloadAuthorized(req))) {
+      res.status(404).json({ available: false });
+      return;
+    }
+    try {
+      const rootDir = process.cwd();
+      const { prodZipPath, prodTarPath } = await ensureProductionArchives(rootDir);
+      const prodZipSize = fs.existsSync(prodZipPath) ? fs.statSync(prodZipPath).size : 0;
+      const prodTarSize = fs.existsSync(prodTarPath) ? fs.statSync(prodTarPath).size : 0;
+      const totalApproxBytes = computeSourceDirectoryBytes(rootDir);
+      res.json({
+        available: true,
+        fullSourceMb: (totalApproxBytes / 1000000).toFixed(1),
+        prodZipMb: (prodZipSize / 1000000).toFixed(1),
+        prodTarMb: (prodTarSize / 1000000).toFixed(1)
+      });
+    } catch {
+      res.status(500).json({ available: false });
+    }
+  });
+
+  app.post('/api/package-prepare', async (req: Request, res: Response) => {
+    const allowed = await isDownloadAuthorized(req);
+    if (!allowed) {
+      res.status(403).json({ ok: false, message: 'Unauthorized package download request.' });
+      return;
+    }
+
+    cleanupExpiredDownloads();
+    const pkgType = String(req.body?.type || 'source');
+    const rootDir = process.cwd();
+
+    try {
+      let filePath = '';
+      let filename = '';
+      let mimeType = 'application/zip';
+      let isTemp = false;
+
+      if (pkgType === 'zip') {
+        const { prodZipPath } = await ensureProductionArchives(rootDir);
+        filePath = prodZipPath;
+        filename = 'netzenbd-production.zip';
+        mimeType = 'application/zip';
+      } else if (pkgType === 'tar') {
+        const { prodTarPath } = await ensureProductionArchives(rootDir);
+        filePath = prodTarPath;
+        filename = 'netzenbd-production.tar.gz';
+        mimeType = 'application/gzip';
+      } else {
+        const idToken = crypto.randomUUID();
+        filePath = path.join(os.tmpdir(), `netzenbd-full-source-${idToken}.zip`);
+        await buildFullSourceZipFile(rootDir, filePath);
+        filename = 'netzenbd-full-source.zip';
+        mimeType = 'application/zip';
+        isTemp = true;
+      }
+
+      if (!fs.existsSync(filePath)) {
+        res.status(500).json({ ok: false, message: 'Package file could not be generated.' });
+        return;
+      }
+
+      const totalBytes = fs.statSync(filePath).size;
+      const totalChunks = Math.max(1, Math.ceil(totalBytes / DOWNLOAD_CHUNK_SIZE));
+      const id = crypto.randomUUID();
+      preparedDownloads.set(id, {
+        filePath,
+        totalBytes,
+        filename,
+        mimeType,
+        isTemp,
+        expiresAt: Date.now() + 15 * 60 * 1000
+      });
+
+      res.json({
+        ok: true,
+        id,
+        filename,
+        mimeType,
+        totalBytes,
+        chunkSize: DOWNLOAD_CHUNK_SIZE,
+        totalChunks
+      });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, message: err?.message || 'Failed to prepare package.' });
+    }
+  });
+
+  app.get('/api/package-chunk/:id/:index', async (req: Request, res: Response) => {
+    const allowed = await isDownloadAuthorized(req);
+    if (!allowed) {
+      res.status(403).json({ ok: false, message: 'Unauthorized chunk request.' });
+      return;
+    }
+
+    const id = String(req.params.id || '');
+    const index = Number(req.params.index);
+    const entry = preparedDownloads.get(id);
+    if (!entry || !fs.existsSync(entry.filePath)) {
+      res.status(404).json({ ok: false, message: 'Download session expired. Please retry.' });
+      return;
+    }
+
+    const totalChunks = Math.max(1, Math.ceil(entry.totalBytes / DOWNLOAD_CHUNK_SIZE));
+    if (!Number.isInteger(index) || index < 0 || index >= totalChunks) {
+      res.status(400).json({ ok: false, message: 'Invalid chunk index.' });
+      return;
+    }
+
+    const start = index * DOWNLOAD_CHUNK_SIZE;
+    const end = Math.min(start + DOWNLOAD_CHUNK_SIZE - 1, entry.totalBytes - 1);
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(end - start + 1));
+    res.setHeader('Cache-Control', 'no-store');
+    fs.createReadStream(entry.filePath, { start, end }).pipe(res);
+  });
+
+  app.delete('/api/package-chunk/:id', async (req: Request, res: Response) => {
+    const allowed = await isDownloadAuthorized(req);
+    if (!allowed) {
+      res.status(403).json({ ok: false });
+      return;
+    }
+    const id = String(req.params.id || '');
+    const entry = preparedDownloads.get(id);
+    if (entry) {
+      preparedDownloads.delete(id);
+      if (entry.isTemp && fs.existsSync(entry.filePath)) {
+        fs.unlink(entry.filePath, () => {});
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/download-source', async (req: Request, res: Response) => {
+    const allowed = await isDownloadAuthorized(req);
+    if (!allowed) {
+      res.status(403).json({
+        ok: false,
+        message: 'Admin authentication required to download full source package.'
+      });
+      return;
+    }
+
+    let tmpZipPath = '';
+    try {
+      const rootDir = process.cwd();
+      await ensureProductionArchives(rootDir);
+
+      const zip = new AdmZip();
+      const addDirectoryRecursive = (dirPath: string, zipRelBase: string) => {
+        const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+        for (const entry of entries) {
+          if (excludedSourceNames.has(entry.name)) continue;
+          if (entry.name.startsWith('.env.') && entry.name !== '.env.example') continue;
+          if (entry.name === 'netzenbd-full-source.zip' || entry.name === 'netzenbd-cpanel-upload.zip') continue;
+
+          const fullPath = path.join(dirPath, entry.name);
+          const zipPath = zipRelBase ? `${zipRelBase}/${entry.name}` : entry.name;
+
+          if (entry.isDirectory()) {
+            addDirectoryRecursive(fullPath, zipPath);
+          } else if (entry.isFile()) {
+            const folder = zipRelBase || '';
+            zip.addLocalFile(fullPath, folder);
+          }
+        }
+      };
+
+      addDirectoryRecursive(rootDir, '');
+      tmpZipPath = path.join(os.tmpdir(), `netzenbd-full-source-${Date.now()}.zip`);
+      zip.writeZip(tmpZipPath);
+      const stat = fs.statSync(tmpZipPath);
+
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="netzenbd-full-source.zip"');
+      res.setHeader('Content-Length', String(stat.size));
+
+      const stream = fs.createReadStream(tmpZipPath);
+      const cleanup = () => {
+        if (tmpZipPath && fs.existsSync(tmpZipPath)) {
+          fs.unlink(tmpZipPath, () => {});
+        }
+      };
+      stream.on('close', cleanup);
+      stream.on('error', cleanup);
+      stream.pipe(res);
+    } catch (err: any) {
+      if (tmpZipPath && fs.existsSync(tmpZipPath)) {
+        fs.unlink(tmpZipPath, () => {});
+      }
+      res.status(500).json({
+        ok: false,
+        message: err?.message || 'Failed to package full source archive.'
+      });
+    }
+  });
+
+  app.get('/api/download-cpanel', async (req: Request, res: Response) => {
+    const allowed = await isDownloadAuthorized(req);
+    if (!allowed) {
+      res.status(403).json({
+        ok: false,
+        message: 'Admin authentication required to download cPanel build package.'
+      });
+      return;
+    }
+
+    try {
+      const rootDir = process.cwd();
+      const { prodZipPath } = await ensureProductionArchives(rootDir);
+
+      if (!fs.existsSync(prodZipPath)) {
+        res.status(500).json({
+          ok: false,
+          message: 'Production package netzenbd-production.zip is missing. Please run npm run build first.'
+        });
+        return;
+      }
+
+      const stat = fs.statSync(prodZipPath);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="netzenbd-production.zip"');
+      res.setHeader('Content-Length', String(stat.size));
+      fs.createReadStream(prodZipPath).pipe(res);
+    } catch (err: any) {
+      res.status(500).json({
+        ok: false,
+        message: err?.message || 'Failed to stream cPanel production archive.'
+      });
+    }
+  });
+
+  app.get('/api/download-cpanel-tar', async (req: Request, res: Response) => {
+    const allowed = await isDownloadAuthorized(req);
+    if (!allowed) {
+      res.status(403).json({
+        ok: false,
+        message: 'Admin authentication required to download cPanel tar.gz archive.'
+      });
+      return;
+    }
+
+    try {
+      const rootDir = process.cwd();
+      const { prodTarPath } = await ensureProductionArchives(rootDir);
+
+      if (!fs.existsSync(prodTarPath)) {
+        res.status(500).json({
+          ok: false,
+          message: 'Production package netzenbd-production.tar.gz is missing. Please run npm run build first.'
+        });
+        return;
+      }
+
+      const stat = fs.statSync(prodTarPath);
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', 'attachment; filename="netzenbd-production.tar.gz"');
+      res.setHeader('Content-Length', String(stat.size));
+      fs.createReadStream(prodTarPath).pipe(res);
+    } catch (err: any) {
+      res.status(500).json({
+        ok: false,
+        message: err?.message || 'Failed to stream cPanel tar.gz archive.'
+      });
+    }
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

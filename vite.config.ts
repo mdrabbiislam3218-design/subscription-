@@ -1,8 +1,23 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import AdmZip from 'adm-zip';
+import {execFileSync} from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+
+function addDirToZip(zip: AdmZip, dirPath: string, zipRelBase: string): void {
+  const entries = fs.readdirSync(dirPath, {withFileTypes: true});
+  for (const entry of entries) {
+    const fullPath = path.join(dirPath, entry.name);
+    const zipPath = zipRelBase ? `${zipRelBase}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      addDirToZip(zip, fullPath, zipPath);
+    } else if (entry.isFile()) {
+      zip.addLocalFile(fullPath, zipRelBase || '');
+    }
+  }
+}
 
 export default defineConfig(() => {
   return {
@@ -12,7 +27,7 @@ export default defineConfig(() => {
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // in production builds, and packages netzenbd-production.zip / .tar.gz.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -20,16 +35,35 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(import.meta.dirname, 'dist');
-          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
+          const rootDir = path.resolve(import.meta.dirname);
+          const distDir = path.join(rootDir, 'dist');
+          const srcAssets = path.join(rootDir, 'src/assets');
+          const distAssets = path.join(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
-          const htaccessSrc = path.resolve(import.meta.dirname, 'public/.htaccess');
-          const htaccessDest = path.resolve(distDir, '.htaccess');
+          const htaccessSrc = path.join(rootDir, 'public/.htaccess');
+          const htaccessDest = path.join(distDir, '.htaccess');
           if (fs.existsSync(htaccessSrc)) {
             fs.copyFileSync(htaccessSrc, htaccessDest);
+          }
+          if (fs.existsSync(distDir)) {
+            const zipOut = path.join(rootDir, 'netzenbd-production.zip');
+            const tarOut = path.join(rootDir, 'netzenbd-production.tar.gz');
+            try {
+              const zip = new AdmZip();
+              addDirToZip(zip, distDir, '');
+              zip.writeZip(zipOut);
+              fs.chmodSync(zipOut, 0o644);
+            } catch (zipErr) {
+              console.warn('Could not write netzenbd-production.zip:', zipErr);
+            }
+            try {
+              execFileSync('tar', ['-czf', tarOut, '-C', distDir, '.']);
+              fs.chmodSync(tarOut, 0o644);
+            } catch (tarErr) {
+              console.warn('Could not write netzenbd-production.tar.gz:', tarErr);
+            }
           }
         },
       },

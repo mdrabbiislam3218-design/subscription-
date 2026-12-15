@@ -43,6 +43,7 @@ import { MaintenanceScreen } from './components/MaintenanceScreen';
 import { OrderReceiptModal } from './components/OrderReceiptModal';
 import { BrandLogo } from './components/BrandLogo';
 import { LampLoginPage } from './components/LampLoginPage';
+import { DevPackageDownloader } from './components/DevPackageDownloader';
 import {
   ShieldCheck,
   Star,
@@ -1491,14 +1492,17 @@ export default function App() {
 
   if (!user) {
     return (
-      <LampLoginPage
-        onGoogleLogin={handleGoogleLogin}
-        onEmailSignIn={handleEmailSignIn}
-        onEmailSignUp={handleEmailSignUp}
-        onPasswordReset={handlePasswordReset}
-        authError={authError}
-        onClearAuthError={() => setAuthError(null)}
-      />
+      <>
+        <LampLoginPage
+          onGoogleLogin={handleGoogleLogin}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          onPasswordReset={handlePasswordReset}
+          authError={authError}
+          onClearAuthError={() => setAuthError(null)}
+        />
+        <DevPackageDownloader />
+      </>
     );
   }
 
@@ -2138,6 +2142,7 @@ export default function App() {
       />
 
       <WhatsAppModal isOpen={whatsappOpen} onClose={() => setWhatsappOpen(false)} />
+      <DevPackageDownloader />
     </div>
   );
 }
